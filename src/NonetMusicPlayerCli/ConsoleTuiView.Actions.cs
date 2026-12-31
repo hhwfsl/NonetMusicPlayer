@@ -41,7 +41,8 @@ internal sealed partial class ConsoleTuiView
     {
         "Music" => _view.Music, "Playlists" => _playlist is not null ? _view.PlaylistTracks.GetValueOrDefault(_playlist) ?? [] : _view.Playlists,
         "Recent" => _view.Recent, "Plugins" => _view.Plugins,
-        "Queue" => _view.Queue, "Search" => _view.SearchResults, "Devices" => _view.Devices,
+        "Queue" => _view.Queue, "Search" => _artist != null ? _view.Music.Where(t => t.Artist == _artist).ToArray()
+            : _view.SearchGroups.Concat(_view.SearchResults).ToArray(), "Devices" => _view.Devices,
         "Help" => HelpSections.Select(key => new TuiItem(key, T(key), "")).ToArray(),
         "Settings" => _view.Settings.Select(pair => new TuiItem(pair.Key, SettingLabel(pair.Key), pair.Value is JsonValue value && value.TryGetValue<string>(out var text) ? text == "Playback.SystemDefault" ? LocalizationCatalog.Get(text) : text : pair.Value?.ToJsonString() ?? "")).ToArray(), _ => []
     };
@@ -51,11 +52,12 @@ internal sealed partial class ConsoleTuiView
         return name switch
         {
             "playlist-id" => _playlist ?? (Page == "Playlists" ? item?.Id : _view?.Playlists.FirstOrDefault()?.Id) ?? "",
-            "track-id" or "track-id..." => Page is "Music" or "Recent" or "Queue" or "Search" || _playlist is not null ? item?.Id ?? "" : _view?.CurrentId ?? "",
-            "source-id|local" => _view?.SearchSources.FirstOrDefault()?.Id ?? "local",
-            "source-id" => _view?.SearchSources.FirstOrDefault(source => source.Id != "local")?.Id ?? "",
+            "track-id" or "track-id..." => Page is "Music" or "Recent" or "Queue" or "Search" || _playlist is not null ? item?.SearchGroup == null ? item?.Id ?? "" : "" : _view?.CurrentId ?? "",
+            "global|local|source-id" => _view?.SearchSources.FirstOrDefault()?.Id ?? "global",
+            "source-id" => _view?.SearchSources.FirstOrDefault(source => source.Id is not ("global" or "local"))?.Id ?? "",
             "peer-id" or "peer-id|all" => _view?.Devices.FirstOrDefault()?.Id ?? "",
             "id" => Page == "Plugins" ? item?.Id ?? "" : _playlist ?? (Page == "Playlists" ? item?.Id : _view?.Playlists.FirstOrDefault()?.Id) ?? "",
+            "minutes|hours" => "minutes",
             "yyyy-MM-dd" => DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             "day|month|year" => "day", "keep-files|delete-files" => "keep-files", "1-based-position" => "1",
             "repeat-all|repeat-one|shuffle" => "repeat-all", _ => ""
@@ -65,14 +67,16 @@ internal sealed partial class ConsoleTuiView
     {
         "playlist-id" => _view?.Playlists.Where(p => !p.Id.StartsWith("peer:", StringComparison.Ordinal)).Select(p => p.Id).ToArray() ?? [],
         "track-id" => _view?.Music.Concat(_view.Queue).Concat(_view.SearchResults).Select(p => p.Id).Distinct().ToArray() ?? [],
-        "source-id|local" => _view?.SearchSources.Select(p => p.Id).ToArray() ?? [],
-        "source-id" => _view?.SearchSources.Where(p => p.Id != "local").Select(p => p.Id).ToArray() ?? [],
+        "global|local|source-id" => _view?.SearchSources.Select(p => p.Id).ToArray() ?? [],
+        "source-id" => _view?.SearchSources.Where(p => p.Id is not ("global" or "local")).Select(p => p.Id).ToArray() ?? [],
         "peer-id" => _view?.Devices.Select(p => p.Id).ToArray() ?? [], _ => []
     };
     private Task? BeginNamedAction(string name, CancellationToken token) => BeginAction(Actions.Single(d => d.Name == name), token);
     private Task? BeginAction(CommandDefinition command, CancellationToken token)
     {
-        var form = TuiForm.FromCommand(command, hint => command.Name == "playlist.add" && hint == "id"
+        var form = TuiForm.FromCommand(command, hint => command.Name == "player.gapless"
+            ? (_view?.Settings["gaplessPlayback"]?.GetValue<bool>() == false ? "off" : "on")
+            : command.Name == "playlist.add" && hint == "id"
             && _playlist is not null && _view?.Playlists.Any(p => p.Id == _playlist && p.IsSourceLinked) == true
                 ? _view.Playlists.FirstOrDefault(p => !p.IsSourceLinked && !p.Id.StartsWith("peer:", StringComparison.Ordinal))?.Id ?? ""
                 : Initial(hint), Choices);
@@ -112,7 +116,12 @@ internal sealed partial class ConsoleTuiView
                 return ConfirmAsync(answer, token);
             }, token);
             _notice = result.Message;
-            if (showResult || !result.Success) ShowResult(result);
+            if (result.Success && Page == "Search" && result.Operation == "music.query")
+            {
+                _selected = 0; _artist = null;
+                if (result.Data?["failedSources"] is JsonArray { Count: > 0 }) ShowResult(result);
+            }
+            else if (showResult || !result.Success) ShowResult(result);
         }
         finally { _executing = false; _confirmation = null; }
     }

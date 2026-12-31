@@ -12,7 +12,7 @@ using NonetMusicPlayer.Desktop.ViewModels;
 
 namespace NonetMusicPlayer.Desktop.Views;
 
-public sealed class SettingsView : UserControl, IDisposable
+public sealed partial class SettingsView : UserControl, IDisposable
 {
     private readonly MainViewModel _vm;
     private readonly List<IDisposable> _extensionViews = [];
@@ -20,7 +20,7 @@ public sealed class SettingsView : UserControl, IDisposable
     private bool _updatingDevices;
     private readonly Border _layoutCard;
     private readonly ScrollViewer _scroll;
-    private readonly List<(Border Card, string Keywords)> _sections = [];
+    private readonly List<(Border Card, string Keywords, string Group)> _sections = [];
     private readonly TextBlock _empty;
     public SettingsView(MainWindow owner, MainViewModel vm)
     {
@@ -39,15 +39,24 @@ public sealed class SettingsView : UserControl, IDisposable
         InputCommitService.Bind(accent, ApplyAccent);
         var apply = Ui.Button(L10n.T("Common.Apply"), () => { ApplyAccent(accent.Text ?? ""); owner.FocusManager?.Focus(null); }); Grid.SetColumn(apply, 2); hexRow.Children.Add(apply);
         var accentEditor = Ui.Stack(hexRow, Ui.AsyncButton(L10n.T("Settings.ColorWheelAndRGB"), async () => { var selected = await ColorPickerDialog.Show(owner, s.Accent); if (selected is null) return; accent.Text = s.Accent = selected; Changed(); }));
-        void RefreshAccent(object? sender, EventArgs e)
+        var syncing = false;
+        var automaticAccent = Ui.Toggle(s.AccentFromBackground, value => { if (!syncing) { s.AccentFromBackground = value; Changed(); } });
+        automaticAccent.Name = "AccentFromBackground";
+        var dynamicAccent = Ui.Toggle(s.AccentFromCover, value => { if (!syncing) { s.AccentFromCover = value; Changed(); } });
+        dynamicAccent.Name = "AccentFromCover";
+        var gapless = Ui.Toggle(s.GaplessPlayback, value => { if (!syncing) { s.GaplessPlayback = value; Changed(); } });
+        gapless.Name = "GaplessPlayback";
+        void RefreshToggles(object? sender, EventArgs e)
         {
             if (!accent.IsKeyboardFocusWithin) accent.Text = vm.Settings.Accent;
-            accentEditor.IsEnabled = !vm.Settings.AccentFromBackground || string.IsNullOrWhiteSpace(vm.Settings.BackgroundImagePath);
+            syncing = true;
+            try { gapless.IsChecked = s.GaplessPlayback; automaticAccent.IsChecked = s.AccentFromBackground; dynamicAccent.IsChecked = s.AccentFromCover; }
+            finally { syncing = false; }
+            accentEditor.IsEnabled = !s.AccentFromCover && !s.AccentFromBackground && !owner.IsInterfaceSettingOwned("accent");
         }
-        vm.SettingsChanged += RefreshAccent;
-        _extensionViews.Add(new ElementLayoutService.ActionLease(() => vm.SettingsChanged -= RefreshAccent));
-        RefreshAccent(null, EventArgs.Empty);
-        var automaticAccent = Ui.Toggle(s.AccentFromBackground, value => { s.AccentFromBackground = value; Changed(); }); automaticAccent.Name = "AccentFromBackground";
+        vm.SettingsChanged += RefreshToggles;
+        _extensionViews.Add(new ElementLayoutService.ActionLease(() => vm.SettingsChanged -= RefreshToggles));
+        RefreshToggles(null, EventArgs.Empty);
         var backgroundPath = new ContentControl { Content = string.IsNullOrWhiteSpace(s.BackgroundImagePath) ? Ui.Text(L10n.T("Settings.NoBackgroundImage"), 12, true) : Ui.DataPathLink(L10n.T("Settings.BackgroundImage"), s.BackgroundImagePath, vm.Storage.Root) };
         var backgroundButtons = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
         var selectBackground = Ui.AsyncButton(L10n.T("Settings.ChooseBackgroundImage"), async () =>
@@ -72,6 +81,7 @@ public sealed class SettingsView : UserControl, IDisposable
             Ui.SettingRow("theme", L10n.T("Settings.Theme"), L10n.T("Common.UseSystemLightOrDarkAppearance"), theme),
             Ui.SettingRow("accent", L10n.T("Settings.ThemeColor"), L10n.T("Settings.OneThemeColorForHoverSelectionButtonsAndPlayback"), accentEditor),
             Ui.SettingRow("accentFromBackground", L10n.T("Background.AutomaticAccent"), L10n.T("Background.AutomaticAccentHint"), automaticAccent),
+            Ui.SettingRow("accentFromCover", L10n.T("Desktop.CoverColor"), L10n.T("Desktop.CoverHint"), dynamicAccent),
             Ui.Row(L10n.T("Settings.InterfaceFont"), L10n.T("Settings.ChooseASystemFontOrImportAFontFile"), FontControls(owner, vm, Changed)),
             Ui.SettingRow("fontSize", L10n.T("Common.TextSize"), L10n.T("Common.AdjustBodyTextSize"), Ui.Range(11, 18, s.FontSize, v => { s.FontSize = v; Changed(); }, " px")),
             advancedAppearance);
@@ -89,21 +99,23 @@ public sealed class SettingsView : UserControl, IDisposable
         var historyLimit = new NumericUpDown { Name = "HistoryLimit", Value = s.HistoryLimit, Minimum = 0, Maximum = 100000, Increment = 100, FormatString = "0", TextAlignment = TextAlignment.Center, VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
         InputCommitService.Bind(historyLimit, value => { if (value != decimal.Truncate(value)) throw new InvalidDataException(L10n.T("Common.HistoryLimitMustBeAnInteger")); s.HistoryLimit = (int)value; Changed(); });
         var playback = Ui.Card(L10n.T("Playback.PlaybackAndAudio"),
+            Ui.Row(L10n.T("Desktop.Gapless"), L10n.T("Desktop.GaplessHint"), gapless),
             Ui.Row(L10n.T("Playback.OutputDevice"), L10n.T("Playback.SwitchingPausesPlaybackAndKeepsYourPositionPressPlay"), _devices),
-            Ui.Row(L10n.T("Playback.RecentHistoryLimit"), L10n.T("Common.KeepTracksByDefaultZeroDisablesHistoryLoweringThe"), historyLimit),
+            Ui.Row(L10n.T("Playback.RecentHistoryLimit"), L10n.T("Common.KeepTracksByDefaultZeroDisablesHistoryLoweringThe"), historyLimit));
+        var startup = Ui.Card(L10n.T("Desktop.Window"),
             Ui.Row(L10n.T("Common.ConfirmBeforeClosing"), L10n.T("Common.ShowAConfirmationBeforeClosing"), Ui.Toggle(s.ConfirmClose, v => { s.ConfirmClose = v; Changed(); })));
-        ((StackPanel)playback.Child!).Children.Add(Ui.Row(L10n.T("Common.OptimizeMemoryWhenMinimized"), L10n.T("Settings.MemoryContinuity"), Ui.Toggle(s.OptimizeMemoryWhenMinimized, v => { s.OptimizeMemoryWhenMinimized = v; Changed(); })));
-        ((StackPanel)playback.Child!).Children.Add(Ui.Row(L10n.T("Common.CloseButtonAction"), L10n.T("Common.KeepRunningInTheTrayExitFromItsMenu"), Ui.Choice([L10n.T("Common.HideToTray"), L10n.T("Common.ExitApplication4A67B7")], s.CloseToTray ? L10n.T("Common.HideToTray") : L10n.T("Common.ExitApplication4A67B7"), v => { s.CloseToTray = v == L10n.T("Common.HideToTray"); Changed(); })));
+        ((StackPanel)startup.Child!).Children.Add(Ui.Row(L10n.T("Common.OptimizeMemoryWhenMinimized"), L10n.T("Settings.MemoryContinuity"), Ui.Toggle(s.OptimizeMemoryWhenMinimized, v => { s.OptimizeMemoryWhenMinimized = v; Changed(); })));
+        ((StackPanel)startup.Child!).Children.Add(Ui.Row(L10n.T("Common.CloseButtonAction"), L10n.T("Common.KeepRunningInTheTrayExitFromItsMenu"), Ui.Choice([L10n.T("Common.HideToTray"), L10n.T("Common.ExitApplication4A67B7")], s.CloseToTray ? L10n.T("Common.HideToTray") : L10n.T("Common.ExitApplication4A67B7"), v => { s.CloseToTray = v == L10n.T("Common.HideToTray"); Changed(); })));
         Avalonia.Controls.ToggleSwitch? startOnLogin = null;
         startOnLogin = Ui.Toggle(s.StartOnLogin, value => { if (!vm.SetStartOnLogin(value)) startOnLogin!.IsChecked = s.StartOnLogin; });
         startOnLogin.Name = "StartOnLoginToggle";
-        ((StackPanel)playback.Child!).Children.Add(Ui.Row(L10n.T("Startup.StartOnLogin"), L10n.T("Startup.Hint"), startOnLogin));
-        if (OperatingSystem.IsWindows()) ((StackPanel)playback.Child!).Children.Add(Ui.Row(L10n.T("Playback.DefaultAudioPlayer"), L10n.T("Playback.RegisterAudioFormatsThenChooseTheDefaultAppIn"), Ui.AsyncButton(L10n.T("Playback.SetDefaultPlayer"), async () =>
+        ((StackPanel)startup.Child!).Children.Add(Ui.Row(L10n.T("Startup.StartOnLogin"), L10n.T("Startup.Hint"), startOnLogin));
+        if (OperatingSystem.IsWindows()) ((StackPanel)startup.Child!).Children.Add(Ui.Row(L10n.T("Playback.DefaultAudioPlayer"), L10n.T("Playback.RegisterAudioFormatsThenChooseTheDefaultAppIn"), Ui.AsyncButton(L10n.T("Playback.SetDefaultPlayer"), async () =>
         {
             if (!await PlayerDialog.Confirm(owner, L10n.T("Playback.RegisterAudioFileSupport"), L10n.T("Playback.AddThisAppToYourAudioFileHandlersAnd"), L10n.T("Common.RegisterAndOpenSettings"))) return;
             DefaultAudioAppService.RegisterAndOpenSettings();
         })));
-        if (OperatingSystem.IsLinux()) ((StackPanel)playback.Child!).Children.Add(Ui.Row(L10n.T("Playback.DefaultAudioPlayer"), L10n.T("Playback.AfterRegistrationChooseThisAppAsTheAudioDefault"), Ui.AsyncButton(L10n.T("Playback.RegisterAudioHandler"), async () =>
+        if (OperatingSystem.IsLinux()) ((StackPanel)startup.Child!).Children.Add(Ui.Row(L10n.T("Playback.DefaultAudioPlayer"), L10n.T("Playback.AfterRegistrationChooseThisAppAsTheAudioDefault"), Ui.AsyncButton(L10n.T("Playback.RegisterAudioHandler"), async () =>
         {
             if (!await PlayerDialog.Confirm(owner, L10n.T("Playback.RegisterAudioFileSupport"), L10n.T("Common.RegisterThisAppInTheCurrentUserSSystem"), L10n.T("Common.Register"))) return;
             await DefaultAudioAppService.RegisterLinuxAsync(vm.Storage); vm.ReportWarning(L10n.T("Playback.AudioSupportRegisteredChooseThisAppAsTheDefault"));
@@ -165,31 +177,39 @@ public sealed class SettingsView : UserControl, IDisposable
             Ui.Row(L10n.T("Terminal.Scrollback"), L10n.T("Terminal.ScrollbackHint"), terminalLines),
             Ui.Row(L10n.T("Terminal.FontSize"), L10n.T("Terminal.FontSizeHint"), Ui.Range(10, 32, s.TerminalFontSize, v => { s.TerminalFontSize = v; Changed(); }, " px")),
             Ui.Row(L10n.T("Terminal.MinimumLevel"), L10n.T("Terminal.MinimumLevelHint"), Ui.Choice(["INFO", "WARN", "ERROR"], s.TerminalMinimumLogLevel, v => { s.TerminalMinimumLogLevel = v; Changed(); })));
-        AddSection(sections, appearance, L10n.T("Common.Appearance"), "语言 language 日本語 theme 主题 色轮 RGB 背景 background opacity 透明度 图片 字体 font 字号 圆角 窗口按钮", true);
-        AddSection(sections, layout, L10n.T("Layout.Title"), "布局 layout 导航 播放栏 位置 position", false);
-        AddSection(sections, playback, L10n.T("Playback.PlaybackAndAudio"), "输出 设备 device 定时 sleep 拖入 关闭 历史 history 最近", false);
-        AddSection(sections, terminal, L10n.T("Terminal.Title"), "terminal cli 终端 ターミナル log 日志 字体 font 历史 scrollback 透明度 opacity", false);
+        AddSection(sections, appearance, L10n.T("Common.Appearance"), "语言 language 日本語 theme 主题 色轮 RGB 背景 background opacity 透明度 图片 字体 font 字号 圆角 窗口按钮", "appearance");
+        AddSection(sections, layout, L10n.T("Layout.Title"), "布局 layout 导航 播放栏 位置 position", "appearance");
+        AddSection(sections, playback, L10n.T("Playback.PlaybackAndAudio"), "输出 设备 device 无缝 gapless 拖入 关闭 历史 history 最近", "playback");
+        AddSection(sections, startup, L10n.T("Desktop.Window"), "启动 托盘 关闭 startup tray", "general");
+        AddSection(sections, terminal, L10n.T("Terminal.Title"), "terminal cli 终端 ターミナル log 日志 字体 font 历史 scrollback 透明度 opacity", "terminal");
         var pairingWait = new NumericUpDown { Name = "LanApprovalWaitSeconds", Value = s.LanApprovalWaitSeconds, Minimum = 10, Maximum = 120, Increment = 5, FormatString = "0", TextAlignment = TextAlignment.Center, VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
         InputCommitService.Bind(pairingWait, value => { if (value != decimal.Truncate(value)) throw new InvalidDataException(L10n.T("Commands.IntegerRequired")); s.LanApprovalWaitSeconds = (int)value; Changed(); });
-        AddSection(sections, Ui.Card(L10n.T("Lan.Title"), Ui.Row(L10n.T("Lan.ApprovalWait"), L10n.T("Lan.ApprovalWaitHint"), pairingWait)), L10n.T("Lan.Title"), "network lan pair 设备 互听 配对 等待 timeout 通知", false);
-        AddSection(sections, lyrics, L10n.T("Lyrics.Lyrics"), "lyrics 歌词 文件夹 路径 时间 微调 offset", false);
-        AddSection(sections, ShortcutSettings.Create(vm), L10n.T("Settings.KeyboardShortcuts"), "shortcut keyboard 快捷键 按键 hotkey", false);
-        AddSection(sections, data, L10n.T("Common.DataAndRecovery"), "data 数据 目录 路径 backup 恢复 备份 undo 撤销", false);
+        AddSection(sections, Ui.Card(L10n.T("Lan.Title"), Ui.Row(L10n.T("Lan.ApprovalWait"), L10n.T("Lan.ApprovalWaitHint"), pairingWait)), L10n.T("Lan.Title"), "network lan pair 设备 互听 配对 等待 timeout 通知", "network");
+        AddSection(sections, lyrics, L10n.T("Lyrics.Lyrics"), "lyrics 歌词 文件夹 路径 时间 微调 offset", "playback");
+        AddSection(sections, ShortcutSettings.Create(vm), L10n.T("Settings.KeyboardShortcuts"), "shortcut keyboard 快捷键 按键 hotkey", "general");
+        AddSection(sections, data, L10n.T("Common.DataAndRecovery"), "data 数据 目录 路径 backup 恢复 备份 undo 撤销", "data");
         foreach (var (card, title) in owner.ExtensionSettingsSections())
         {
             foreach (var view in card.GetVisualDescendants().OfType<IDisposable>()) _extensionViews.Add(view);
-            AddSection(sections, card, title, title, true);
+            AddSection(sections, card, title, title, "extensions");
         }
-        AddSection(sections, (Border)owner.AboutSettings(), L10n.T("Update.About"), "about version update repository github 关于 バージョン 更新 仓库", true);
+        AddSection(sections, (Border)owner.AboutSettings(), L10n.T("Update.About"), "about version update repository github 关于 バージョン 更新 仓库", "about");
         _empty = Ui.Text(L10n.T("Common.NoMatchingSettings1616FA"), 13, true); _empty.IsVisible = false; sections.Children.Add(_empty);
         _scroll = Ui.Scroll(sections);
-        var search = new TextBox { Name = "SettingsSearch", PlaceholderText = L10n.T("Common.SearchSettings"), MinHeight = 44 };
+        var search = _search = new TextBox { Name = "SettingsSearch", PlaceholderText = L10n.T("Common.SearchSettings"), MinHeight = 44 };
         Avalonia.Automation.AutomationProperties.SetName(search, L10n.T("Common.SearchSettings"));
-        InputCommitService.Bind(search, Filter);
+        BuildDirectory(sections);
+        search.TextChanged += (_, _) => Filter(search.Text ?? "");
         var clearSearch = Ui.Button("", () => { search.Text = ""; Filter(""); }); clearSearch.Content = new NonetMusicPlayer.Desktop.Controls.VectorIcon { Kind = NonetMusicPlayer.Desktop.Controls.IconKind.Close }; ToolTip.SetTip(clearSearch, L10n.T("Common.ClearSearch"));
         var backToTop = Ui.IconButton(IconKind.BackToTop, "Common.BackToTop", () => _scroll.Offset = default); backToTop.Name = "SettingsBackToTop";
-        var searchRow = new Grid { ColumnDefinitions = new("*,44,44"), ColumnSpacing = 8, Margin = new(0, 0, 0, 12) }; searchRow.Children.Add(search); Grid.SetColumn(clearSearch, 1); searchRow.Children.Add(clearSearch); Grid.SetColumn(backToTop, 2); searchRow.Children.Add(backToTop);
+        _back = Ui.IconButton(IconKind.Back, "Desktop.Up", GoBack);
+        _back.Name = "SettingsBack";
+        var searchRow = new Grid { ColumnDefinitions = new("*,44,Auto,44"), ColumnSpacing = 8, Margin = new(0, 0, 0, 12) };
+        searchRow.Children.Add(search); Grid.SetColumn(clearSearch, 1); searchRow.Children.Add(clearSearch);
+        Grid.SetColumn(_back, 2); searchRow.Children.Add(_back);
+        Grid.SetColumn(backToTop, 3); searchRow.Children.Add(backToTop);
         var page = new Grid { RowDefinitions = new("Auto,*"), Background = Brushes.Transparent }; page.Children.Add(searchRow); Grid.SetRow(_scroll, 1); page.Children.Add(_scroll); Content = page;
+        OpenGroup(null);
         AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, (_, e) =>
         {
             if (e.Handled) return;
@@ -206,7 +226,7 @@ public sealed class SettingsView : UserControl, IDisposable
             var editor = row.Children[1];
             var controlled = owner.IsInterfaceSettingOwned(row.InterfaceSettingKey);
             editor.IsEnabled = !controlled;
-            if (row.InterfaceSettingKey == "accent" && (_vm.Settings.AccentFromBackground && !string.IsNullOrEmpty(_vm.Settings.BackgroundImagePath))) editor.IsEnabled = false;
+            if (row.InterfaceSettingKey == "accent" && (_vm.Settings.AccentFromBackground || _vm.Settings.AccentFromCover)) editor.IsEnabled = false;
             ToolTip.SetTip(row, controlled ? L10n.Format("Settings.InterfaceOwned", owner.InterfaceSettingOwner(row.InterfaceSettingKey) ?? "") : null);
             ToolTip.SetShowOnDisabled(row, true);
             if (row.Children[0] is StackPanel labels)
@@ -217,14 +237,17 @@ public sealed class SettingsView : UserControl, IDisposable
             }
         }
     }
-    private void AddSection(StackPanel parent, Border card, string title, string keywords, bool expanded)
+    private void AddSection(StackPanel parent, Border card, string title, string keywords, string group)
     {
-        _sections.Add((card, title + " " + keywords)); parent.Children.Add(card);
+        _sections.Add((card, title + " " + keywords, group)); parent.Children.Add(card);
     }
 
     private void Filter(string query)
     {
-        query = query.Trim(); var any = false;
+        query = query.Trim();
+        if (query.Length == 0) { OpenGroup(CurrentGroup); return; }
+        _directory.IsVisible = false; _back.IsVisible = true;
+        var any = false;
         foreach (var section in _sections)
         {
             var stack = (StackPanel)section.Card.Child!;
@@ -236,7 +259,8 @@ public sealed class SettingsView : UserControl, IDisposable
                 var controls = child.GetLogicalDescendants().OfType<Control>().Prepend(child).ToArray();
                 var text = string.Join(' ', controls.Select(control => control switch { TextBlock block => block.Text, ContentControl content => content.Content as string, _ => null }));
                 var matched = wholeSection || Matches(child.Tag?.ToString() ?? "") || Matches(text);
-                child.IsVisible = matched; matchingChildren |= matched;
+                // 搜索以设置卡为单位，避免更改内部控件自身的可见状态。
+                matchingChildren |= matched;
             }
             section.Card.IsVisible = wholeSection || matchingChildren; any |= section.Card.IsVisible;
         }
@@ -245,6 +269,7 @@ public sealed class SettingsView : UserControl, IDisposable
 
     public void FocusLayoutConfiguration() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
     {
+        OpenGroup("appearance");
         UpdateLayout();
         var location = _layoutCard.TranslatePoint(default, (Visual)_scroll.Content!); _scroll.Offset = new Avalonia.Vector(0, location?.Y ?? 0);
     }, Avalonia.Threading.DispatcherPriority.Loaded);

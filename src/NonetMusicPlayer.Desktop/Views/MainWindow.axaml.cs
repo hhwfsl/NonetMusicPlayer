@@ -76,14 +76,14 @@ public sealed partial class MainWindow : Window
         L10n.LanguageChanged += LanguageChanged;
         PropertyChanged += (_, e) => { if (e.Property == ActualThemeVariantProperty && !_applyingAppearance) SettingsChanged(this, EventArgs.Empty); };
         Closing += ConfirmClosing;
-        Closed += (_, _) => { _elementExtensionsClosed = true; _dynamicElements.Clear(); _lyricsMotion.Dispose(); _pageMotion.Dispose(); SuspendElementExtensions(); _elementLayouts?.Dispose(); foreach (var bitmap in _pluginNavigationAssets) bitmap.Dispose(); _pluginNavigationAssets.Clear(); foreach (var overlay in _extensionOverlays.Values.ToArray()) overlay.Close(); _extensionOverlays.Clear(); L10n.LanguageChanged -= LanguageChanged; _cachedSettings?.Dispose(); _desktopLyrics?.Dispose(); _taskbar?.Dispose(); _notificationTimer.Stop(); _locateTimer.Stop(); DisposePage(); if (_vm is not null) { DetachPlayerCommands(); _vm.Plugins.LifecycleChanged -= ElementLifecycleChanged; _vm.Plugins.UiPluginUnavailable -= ElementPluginUnavailable; _vm.Plugins.DetachHost(this); _vm.MusicSearchChanged -= MusicSearchStateChanged; _vm.ViewChanged -= ViewChanged; _vm.NavigationRequested -= ResetSongPagePosition; _vm.SettingsChanged -= SettingsChanged; _vm.LocatePlayingTrack -= LocatePlayingTrack; _vm.UserNotification -= UserNotification; _vm.Save(); } };
+        Closed += (_, _) => { _sleepClock?.Dispose(); _sleepClock = null; _elementExtensionsClosed = true; _dynamicElements.Clear(); _lyricsMotion.Dispose(); _pageMotion.Dispose(); SuspendElementExtensions(); _elementLayouts?.Dispose(); foreach (var bitmap in _pluginNavigationAssets) bitmap.Dispose(); _pluginNavigationAssets.Clear(); foreach (var overlay in _extensionOverlays.Values.ToArray()) overlay.Close(); _extensionOverlays.Clear(); L10n.LanguageChanged -= LanguageChanged; _cachedSettings?.Dispose(); _desktopLyrics?.Dispose(); _taskbar?.Dispose(); _notificationTimer.Stop(); _locateTimer.Stop(); DisposePage(); if (_vm is not null) { DetachPlayerCommands(); _vm.Plugins.LifecycleChanged -= ElementLifecycleChanged; _vm.Plugins.UiPluginUnavailable -= ElementPluginUnavailable; _vm.Plugins.DetachHost(this); _vm.MusicSearchChanged -= MusicSearchStateChanged; _vm.ViewChanged -= ViewChanged; _vm.NavigationRequested -= ResetSongPagePosition; _vm.SettingsChanged -= SettingsChanged; _vm.CoverAccentChanged -= CoverAccentChanged; _vm.LocatePlayingTrack -= LocatePlayingTrack; _vm.UserNotification -= UserNotification; _vm.Save(); } };
     }
     private readonly WindowsStartupPresentation? _startupPresentation;
     private void AttachViewModel()
     {
         DetachElementExtensions();
         if (_vm is not null) { _vm.LanChanged -= LanNavigationChanged; _vm.LanDisconnectNotice -= LanDisconnectedNotification; _vm.ConfirmLanConnection = null; }
-        if (_vm is not null) { DetachPlayerCommands(); _vm.Plugins.DetachHost(this); _vm.MusicSearchChanged -= MusicSearchStateChanged; _vm.ViewChanged -= ViewChanged; _vm.NavigationRequested -= ResetSongPagePosition; _vm.SettingsChanged -= SettingsChanged; _vm.LocatePlayingTrack -= LocatePlayingTrack; _vm.UserNotification -= UserNotification; }
+        if (_vm is not null) { DetachPlayerCommands(); _vm.Plugins.DetachHost(this); _vm.MusicSearchChanged -= MusicSearchStateChanged; _vm.ViewChanged -= ViewChanged; _vm.NavigationRequested -= ResetSongPagePosition; _vm.SettingsChanged -= SettingsChanged; _vm.CoverAccentChanged -= CoverAccentChanged; _vm.LocatePlayingTrack -= LocatePlayingTrack; _vm.UserNotification -= UserNotification; }
         _desktopLyrics?.Dispose(); _taskbar?.Dispose();
         _styleMorph.Cancel(); _styleLayers?.Dispose(); _styleLayers = null;
         _vm = DataContext as MainViewModel; AttachQueueOwner(_vm); if (_vm is null) return;
@@ -93,7 +93,7 @@ public sealed partial class MainWindow : Window
         _vm.LanDisconnectNotice += LanDisconnectedNotification;
         Closed += (_, _) => { _lanDisconnectNotification?.Dispose(); if (_vm is not null) { _vm.LanChanged -= LanNavigationChanged; _vm.LanDisconnectNotice -= LanDisconnectedNotification; _vm.ConfirmLanConnection = null; } };
         _vm.MusicSearchChanged += MusicSearchStateChanged;
-        _vm.ViewChanged += ViewChanged; _vm.SettingsChanged += SettingsChanged; Workspace.Profile = _vm.Settings;
+        _vm.ViewChanged += ViewChanged; _vm.SettingsChanged += SettingsChanged; _vm.CoverAccentChanged += CoverAccentChanged; Workspace.Profile = _vm.Settings;
         _vm.NavigationRequested += ResetSongPagePosition;
         _vm.LocatePlayingTrack += LocatePlayingTrack; _vm.UserNotification += UserNotification;
         L10n.SetLanguage(_vm.Settings.Language);
@@ -119,6 +119,22 @@ public sealed partial class MainWindow : Window
         { _elementLayouts?.Suspend(); BuildPlaylists(); BuildPluginNavigation(); _elementLayouts?.Refresh(); return; }
         ShowPage();
     }
+    // 播放中补齐封面只刷新色板，避免重建设置、重排歌词或重置快捷键提示。
+    private void CoverAccentChanged(object? sender, EventArgs args)
+    {
+        if (_vm == null || !InterfaceSettings.AccentFromCover || IsInterfaceSettingOwned("accent")) return;
+        _styleLayers?.SuspendResources();
+        ApplyThemeColors(InterfaceSettings);
+        _styleLayers?.RefreshAppearance();
+    }
+    private void ApplyThemeColors(AppSettings s)
+    {
+        if (_vm == null) return;
+        var palette = new Dictionary<string, string>();
+        foreach (var plugin in _vm.Plugins.Installed.Where(p => p.Enabled && (p.Type == "theme" || p.Type == "extension" && p.Permissions.Contains("ui-extend"))))
+            foreach (var token in plugin.Tokens) palette[token.Key] = token.Value;
+        ThemeService.Apply(s, palette, s.AccentFromCover && !IsInterfaceSettingOwned("accent") ? _vm.CoverAccent : null);
+    }
     private void ApplyAppearance(bool preserveLayout = false)
     {
         if (_vm is null || _applyingAppearance) return; RebuildInterfaceSettings(); var s = InterfaceSettings; _applyingAppearance = true;
@@ -143,10 +159,7 @@ public sealed partial class MainWindow : Window
         }
         Opacity = s.UiOpacity;
         foreach (var widget in Workspace.Children.OfType<LayoutWidget>()) widget.Label = L10n.T(widget.Key switch { "Navigation" => L10n.T("Common.Navigation"), "Content" => L10n.T("Common.Content"), _ => L10n.T("Playback.Player") });
-        var palette = new Dictionary<string, string>();
-        foreach (var plugin in _vm.Plugins.Installed.Where(p => p.Enabled && (p.Type == "theme" || p.Type == "extension" && p.Permissions.Contains("ui-extend"))))
-            foreach (var token in plugin.Tokens) palette[token.Key] = token.Value;
-        ThemeService.Apply(s, palette);
+        ApplyThemeColors(s);
         AppBackgroundImage.Source = AppBackgroundService.GetImage(s.BackgroundImagePath);
         AppBackgroundImage.Opacity = Math.Clamp(s.BackgroundImageOpacity, 0, 1);
         AppBackgroundImage.Stretch = Enum.TryParse<Stretch>(s.BackgroundImageStretch, out var stretch) ? stretch : Stretch.UniformToFill;
@@ -154,6 +167,12 @@ public sealed partial class MainWindow : Window
         PluginNavigation.IsVisible = s.PluginsExpanded; PluginsChevron.Kind = s.PluginsExpanded ? IconKind.ChevronUp : IconKind.ChevronDown;
         PlaylistNavigation.IsVisible = s.PlaylistsExpanded;
         PlaylistsChevron.Kind = s.PlaylistsExpanded ? IconKind.ChevronUp : IconKind.ChevronDown;
+        foreach (var (button, expanded, label) in new[] { (MyMusicCollapseButton, s.MyMusicExpanded, "Library.MyMusic"), (PluginsCollapseButton, s.PluginsExpanded, "Plugins.Plugins") })
+        {
+            var action = L10n.T(expanded ? "Common.Collapse" : "Common.Expand");
+            ToolTip.SetTip(button, action);
+            Avalonia.Automation.AutomationProperties.SetName(button, L10n.T(label) + " · " + action);
+        }
         ToolTip.SetTip(PlaylistsCollapseButton, L10n.T(s.PlaylistsExpanded ? "Common.Collapse" : "Common.Expand"));
         Avalonia.Automation.AutomationProperties.SetName(PlaylistsCollapseButton, L10n.T(s.PlaylistsExpanded ? "Common.Collapse" : "Common.Expand"));
         ApplyTitleButtons();
@@ -369,6 +388,7 @@ public sealed partial class MainWindow : Window
         var info = Menu(L10n.T("Common.TrackInformation"), async () => { if (track is not null) await SongInfoDialog.Show(this, track); }, IconKind.Info);
         info.IsEnabled = track is not null; menu.Items.Add(info);
         AppendTrackShareLink(menu, track);
+        menu.Items.Add(Menu(L10n.T("Desktop.Sleep"), ShowSleepTimerAsync, IconKind.History));
         menu.Items.Add(new Separator());
         AppendLyricsMenu(menu);
         OpenMenu(control, menu);

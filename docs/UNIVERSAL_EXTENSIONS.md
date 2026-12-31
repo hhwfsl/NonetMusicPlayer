@@ -6,7 +6,28 @@ CLI 也协商 `media.follow-catalog.v1` 和 `media.share-link.v1`。CLI 只有�
 
 桌面 beta.49 与 CLI beta.33 的互听扩展不改变插件清单或 RPC：接收到已批准设备的音频请求时，通过原音源 `playback.resolve` 获取本机流，再通过配对 HTTPS 转发。`network.library.v1` 仍不交付配对令牌或播放 URL；CLI 只协商下文实际支持的无窗口能力，不宣称桌面 UI/服务能力。音源不必重新打包；歌单封面可选字段和端点详见宿主 `docs/LAN_LIBRARY.md`。
 
-## CLI 数据与音源宿主（本地修订）
+## 宿主命令发现
+
+桌面与 CLI 0.4.1-beta 继续使用 SDK 4.16.0 的 `commands.v1`。初始化时检查能力，再发送服务名为 `catalog`、参数为空对象的请求。宿主按插件权限和当前界面能力返回 `commands` 数组。通过 `operation` 识别命令，检查 `usage` 确认参数范围，并遵循 `confirmation`。旧宿主可能已提供 `music.query`，但不支持全局范围。请先用 `music.sources` 查看结果中是否存在 `id` 为 `global` 的来源。
+
+| 操作 ID | 权限 | 参数与用途 |
+| --- | --- | --- |
+| `sleep.status`、`sleep.cancel` | `player-control` | 空数组。读取当前会话定时器或取消计时 |
+| `sleep.start` | `player-control` | `["30"]` 表示 30 分钟，`["2","hours"]` 表示 2 小时。上限 7 天 |
+| `player.gapless` | `settings-write` | 空数组读取，`["on"]` 或 `["off"]` 切换。只读查询也可用 `settings.get` 配合 `["gaplessPlayback"]` |
+| `music.sources`、`music.query`、`music.more`、`music.results` | `music-read` | 查询用 `["global","关键词"]`，其他操作传空数组。翻页复用当前会话的搜索结果 |
+| `settings.open`、`settings.back` | `navigation` | 仅桌面。空数组打开目录或返回上一级，`settings.open` 可传 `["playback"]` 等分组 |
+| `settings.accent` | `settings-write` | 仅桌面。空数组查询，或传 `["cover"]`、`["background"]`、`["manual","#A895FF"]` |
+
+服务请求使用独立 ID 和字符串数组。例如在用户查询定时状态时返回以下请求。
+
+```json
+{"id":"timer-1","service":"commands","arguments":{"operation":"sleep.status","arguments":[]}}
+```
+
+`CompleteAsync` 收到的命令结果包含 `success` 和成功时的 `data`。定时状态包括 `active`、`durationMinutes`、`remainingSeconds` 和 `deadlineUtc`。每次请求使用新 ID，忽略过期回调。用户拒绝后停止操作。CLI 对需要确认的插件请求会提示改由用户在终端直接执行。不要传入确认标志。
+
+## CLI 数据与音源宿主
 
 CLI 在冻结 Contract v1/v2 上增加数据扩展与 `media-source` 承载，不改变 SDK 程序集身份、已有清单字段和 RPC。v2 初始化只报告实际支持的 state/actions/commands/lyrics/services、可选页面、声明式/受监督运行时、media.search 和 media.artwork-batch 能力，不声明图形 UI、原生页面或桌面钩子。已有音源不必重新打包；需要原生 UI 的服务应提供无窗口配置路径，或继续使用桌面宿主。
 

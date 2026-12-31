@@ -15,7 +15,7 @@ internal sealed partial class ConsoleTuiView(HeadlessPlayerSession session, Play
     internal static IReadOnlyList<CommandDefinition> Actions { get; } = PlayerCommandRouter.Definitions.Where(d => !d.DesktopOnly).ToArray();
     private int _page, _selected, _caret, _historyOffset, _resultOffset, _actionIndex;
     private TuiSnapshot? _view;
-    private string? _playlist, _lastPaint, _notice;
+    private string? _artist, _playlist, _lastPaint, _notice;
     private TuiForm? _form;
     private bool _palette, _executing, _exit;
     private string[]? _result;
@@ -26,7 +26,7 @@ internal sealed partial class ConsoleTuiView(HeadlessPlayerSession session, Play
     internal string Page => Tabs[_page];
     internal TuiForm? Form => _form;
     internal void SetView(TuiSnapshot view) => _view = view;
-    internal void SelectPage(string name) { _page = Tabs.ToList().IndexOf(name); if (_page < 0) _page = 0; _selected = 0; _playlist = null; }
+    internal void SelectPage(string name) { _page = Tabs.ToList().IndexOf(name); if (_page < 0) _page = 0; _selected = 0; _playlist = null; _artist = null; }
 
     public async Task RunAsync(CancellationToken token)
     {
@@ -87,7 +87,7 @@ internal sealed partial class ConsoleTuiView(HeadlessPlayerSession session, Play
         if (key.Key == ConsoleKey.Tab)
         {
             _page = (_page + (key.Modifiers.HasFlag(ConsoleModifiers.Shift) ? Tabs.Count - 1 : 1)) % Tabs.Count;
-            _selected = 0; _playlist = null; return null;
+            _selected = 0; _playlist = null; _artist = null; return null;
         }
         if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.K) { _palette = true; _actionIndex = 0; return null; }
         if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.D)
@@ -113,6 +113,7 @@ internal sealed partial class ConsoleTuiView(HeadlessPlayerSession session, Play
         }
         if (key.Key == ConsoleKey.Home) { _selected = 0; return null; }
         if (key.Key == ConsoleKey.End) { _selected = Math.Max(0, Items().Count - 1); return null; }
+        if (key.Key == ConsoleKey.Escape && _artist != null) { _artist = null; _selected = 0; return null; }
         if (key.Key == ConsoleKey.Escape && _playlist is not null) { _playlist = null; _selected = 0; return null; }
         if (key.Key == ConsoleKey.Spacebar) return Execute(_view?.Playing == true ? "player pause" : "player resume", token);
         if (key.Key == ConsoleKey.N) return Execute("player next", token);
@@ -135,7 +136,17 @@ internal sealed partial class ConsoleTuiView(HeadlessPlayerSession session, Play
         else if (Page is "Music" or "Recent" or "Playlists" or "Queue" or "Search")
         {
             if (Page == "Search" && key.Key == ConsoleKey.S) return BeginNamedAction("music.query", token);
-            if (Page == "Search" && key.Key == ConsoleKey.L) return Execute("music more", token);
+            if (Page == "Search" && _artist == null && key.Key == ConsoleKey.L) return Execute("music more", token);
+            // 分组命中项只供浏览，不把歌单 ID 或艺术家名当成曲目 ID 传给播放和收藏命令。
+            if (Page == "Search" && item?.SearchGroup != null)
+            {
+                if (key.Key == ConsoleKey.Enter)
+                {
+                    if (item.SearchGroup == "playlist") { SelectPage("Playlists"); _playlist = item.Id; }
+                    else { _artist = item.Id; _selected = 0; }
+                }
+                return null;
+            }
             if (key.Key == ConsoleKey.Enter && item is not null) return Execute(Page == "Queue" ? "queue select " + TuiForm.Quote(item.Id) : _playlist is not null ? "queue play " + TuiForm.Quote(_playlist) + " " + TuiForm.Quote(item.Id) : "player play " + TuiForm.Quote(item.Id), token);
             if (key.Key == ConsoleKey.F && item is not null) return Execute("favorite " + (_view?.Favorites.Contains(item.Id) == true ? "remove " : "add ") + TuiForm.Quote(item.Id), token);
             if (key.Key == ConsoleKey.I && item is not null) return Execute("music info " + TuiForm.Quote(item.Id), token, true);

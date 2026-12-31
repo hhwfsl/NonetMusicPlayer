@@ -30,6 +30,7 @@ internal static class Program
             if (args.Contains("--lan")) { LanHostChecks.Run(output); return 0; }
             if (args.Contains("--switching")) { PlaybackSwitchChecks.Run(output); return 0; }
             if (args.Contains("--rpc-cancellation")) { RpcCancellationChecks.Run(output).GetAwaiter().GetResult(); return 0; }
+            if (args.Contains("--sleep-timer")) { AppearanceChecks.Timer(output); return 0; }
             if (args.Contains("--appearance")) { AppearanceChecks.Run(output); return 0; }
             if (args.Contains("--lyrics-transition")) { LyricsTransitionChecks.Run(output, Array.IndexOf(args, "--style-file") is var lyricStyle && lyricStyle >= 0 ? args[lyricStyle + 1] : null); return 0; }
             if (args.Contains("--element-layout")) { ElementLayoutChecks.Run(output); return 0; }

@@ -1,4 +1,11 @@
 using System.Diagnostics;
+using NonetMusicPlayer.Core.Commands;
+using NonetMusicPlayer.Core.Runtime;
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Threading;
+using NonetMusicPlayer.Desktop.Models;
+using NonetMusicPlayer.Desktop.ViewModels;
 using System.Buffers.Binary;
 using System.Text;
 using NonetMusicPlayer.Desktop.Services;
@@ -11,6 +18,121 @@ using SoundFlow.Structs;
 /// <summary>Audible PCM fixtures expose sample-rate/channel mistakes hidden by silent 48 kHz stereo tests.</summary>
 internal static class AudioChecks
 {
+    private delegate void Render(Span<float> samples, int channels);
+    public static void Continuous(string output)
+    {
+        var folder = Path.GetFullPath(output); Directory.CreateDirectory(folder);
+        var first = Path.Combine(folder, "first.wav"); var second = Path.Combine(folder, "second.wav");
+        void Fixture(string path, short value)
+        {
+            WriteTone(path, 48000, 2, 1, 440);
+            using var writer = new BinaryWriter(File.OpenWrite(path));
+            writer.BaseStream.Position = 44;
+            for (var i = 0; i < 96000; i++) writer.Write(value);
+        }
+        Fixture(first, 8192); Fixture(second, -8192);
+        using var audio = new NativeAudioPlayer { ContinuousOutput = true, Volume = 0 };
+        audio.LoadAsync(first).GetAwaiter().GetResult();
+        audio.PrepareNextAsync(second, "second", default).GetAwaiter().GetResult();
+        // 不启动设备，直接读取实际播放组件的回调，让边界落在输出块内部。
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var player = typeof(NativeAudioPlayer).GetField("_player", flags)!.GetValue(audio)!;
+        var render = player.GetType().GetMethod("GenerateAudio", flags)!.CreateDelegate<Render>(player);
+        player.GetType().GetMethod("Play")!.Invoke(player, null);
+        var samples = new float[96000 + 734];
+        for (int i = 0; i < samples.Length; i += 1024) render(samples.AsSpan(i, Math.Min(1024, samples.Length - i)), 2);
+        Require(samples.Take(96000).All(s => Math.Abs(s - .25f) < .001) && samples.Skip(96000).All(s => Math.Abs(s + .25f) < .001),
+            "Gapless output must preserve every sample without an inserted silent frame: " + Array.FindIndex(samples, v => Math.Abs(v) < .01));
+        Require(Equals(audio.CurrentSegment, "second") && Math.Abs(audio.Position.TotalSeconds - 367d / 48000) < .0001, "New track sample clock");
+        audio.SetPlayingSmoothly(false);
+        var fade = new float[12500]; render(fade, 2);
+        Require(fade[0] < -.24 && Math.Abs(fade[5760] + .125f) < .002 && Math.Abs(fade[11520]) < .0001 && fade[^1] == 0, "120 ms linear fade out");
+        Thread.Sleep(50);
+        player.GetType().GetMethod("FadeIn")!.Invoke(player, null);
+        render(fade, 2);
+        Require(Math.Abs(fade[0]) < .001 && Math.Abs(fade[5760] + .125f) < .002 && fade[^1] < -.24, "120 ms fade in");
+        audio.Pause();
+        audio.LoadAsync(first).GetAwaiter().GetResult(); audio.PrepareNextAsync(second, "live", default).GetAwaiter().GetResult();
+        audio.Play(); Thread.Sleep(180); audio.SetPlayingSmoothly(false); Thread.Sleep(35); audio.SetPlayingSmoothly(true);
+        Require(SpinWait.SpinUntil(() => Equals(audio.CurrentSegment, "live"), 3000) && audio.IsPlaying, "Device playback with interrupted pause");
+        audio.SetPlayingSmoothly(false); Thread.Sleep(230); var paused = audio.Position; Thread.Sleep(80);
+        Require(!audio.IsPlaying && audio.Position == paused, "Paused clock stops after ramp");
+        audio.SetPlayingSmoothly(true); Thread.Sleep(220); Require(audio.IsPlaying && audio.Position > paused, "Resume clock");
+        audio.Stop();
+        Console.WriteLine("PASS continuous native PCM boundary, clock, fade, pause interruption and real device output");
+        audio.Dispose();
+        // 在启动 UI 消息循环前通过真正的无窗口会话检查命令和连续输出。
+        VerifyCliAsync(folder, first, second).GetAwaiter().GetResult();
+        // 通过真实桌面队列验证更改顺序和单曲循环会撤销过期的预读。
+        AppBuilder.Configure<NonetMusicPlayer.Desktop.App>().UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        var storage = new AppStorage(Path.Combine(folder, "queue-" + Guid.NewGuid().ToString("N")));
+        var outputDevice = new NativeAudioPlayer { ContinuousOutput = true };
+        using var vm = new MainViewModel(new MusicLibraryScanner(storage), outputDevice);
+        vm.Volume = 0;
+        void WaitUntil(Func<bool> done)
+        {
+            var limit = Environment.TickCount64 + 5000;
+            while (!done())
+            {
+                if (Environment.TickCount64 > limit) throw new TimeoutException($"Queue did not advance: {vm.CurrentTitle}, {vm.PlaybackPosition}, {vm.StatusText}");
+                Dispatcher.UIThread.RunJobs(); vm.RefreshPlaybackState(); Thread.Sleep(10);
+            }
+        }
+        TrackItem Song(string id, string path) => new(id, id, "fixture", "test", path, ".wav", 0) { DurationSeconds = 1 };
+        var a = Song("a", first); var b = Song("b", second); var c = Song("c", first);
+        var start = vm.PlayTrackAsync(a, [a, b, c]); WaitUntil(() => start.IsCompleted); start.GetAwaiter().GetResult();
+        WaitUntil(() => vm.PlaybackPosition > .2);
+        var generation = outputDevice.PlaybackGeneration;
+        Require(vm.ReorderPlaybackQueue(["a","b","c"], ["a","c","b"]), "Reordered within the prefetch window");
+        WaitUntil(() => vm.CurrentTrack == c);
+        Require(generation == outputDevice.PlaybackGeneration && vm.State.History.Take(2).SequenceEqual(["c","a"]), "No reload or stale selection after reordering");
+        var segment = outputDevice.CurrentSegment;
+        vm.SetPlayMode(PlayMode.RepeatOne);
+        WaitUntil(() => !ReferenceEquals(segment, outputDevice.CurrentSegment)); vm.RefreshPlaybackState();
+        Require(vm.CurrentTrack == c && generation == outputDevice.PlaybackGeneration, "Gapless repeat one");
+        vm.Settings.GaplessPlayback = false; vm.ApplySettings();
+        vm.SetPlayMode(PlayMode.RepeatAll);
+        WaitUntil(() => vm.CurrentTrack == b && vm.IsPlaying);
+        Require(generation != outputDevice.PlaybackGeneration, "Turning gapless off uses normal playback");
+        Console.WriteLine("PASS queue reorder, history, repeat one and gapless opt-out");
+    }
+
+    private static async Task VerifyCliAsync(string folder, string first, string second)
+    {
+        var native = new NativeAudioPlayer { ContinuousOutput = true };
+        await using var session = new HeadlessPlayerSession(Path.Combine(folder, Guid.NewGuid().ToString("N")), native);
+        var router = new PlayerCommandRouter(session);
+        async Task Run(string command) { var result = await router.ExecuteAsync(command); Require(result.Success, result.Message); }
+        await Run("player volume 0");
+        foreach (var id in new[] { "a", "b", "c" })
+            session.State.Tracks.Add(new() { Metadata = new(id, id, "test", "test", id == "a" ? first : second, ".wav", 0, 1, null) });
+        async Task WaitUntilAsync(Func<bool> done)
+        {
+            var limit = Environment.TickCount64 + 4000;
+            while (!done())
+            {
+                if (Environment.TickCount64 > limit) throw new TimeoutException("CLI queue did not advance");
+                await Task.Delay(30); await Run("player status");
+            }
+        }
+        await Run("player play a"); await Task.Delay(280);
+        await Run("queue move c 2"); await Run("player pause"); await Task.Delay(180);
+        Require(!native.IsPlaying, "CLI pause fade");
+        await Run("player resume");
+        // 暂停和恢复都会递增操作代数，从恢复之后开始检测是否发生新载入。
+        var generation = native.PlaybackGeneration;
+        await WaitUntilAsync(() => session.Current?.Id == "c");
+        Require(native.PlaybackGeneration == generation && session.State.History.Take(2).SequenceEqual(["c", "a"]), "CLI gapless reorder and history");
+        Require(session.State.ListeningSessions[0].EndReason == "completed" && session.State.ListeningSessions[0].Seconds > .5, "CLI completed session credited");
+        await Run("player mode repeat-one");
+        await WaitUntilAsync(() => session.State.ListeningSessions.Count > 2);
+        Require(native.PlaybackGeneration == generation && session.Current?.Id == "c", "CLI single repeat without reload");
+        await Run("player mode repeat-all"); await Task.Delay(280); await Run("player gapless off");
+        await WaitUntilAsync(() => session.Current?.Id == "a");
+        Require(native.PlaybackGeneration != generation, "CLI gapless off cancels pending next");
+        Console.WriteLine("PASS CLI gapless, reorder, pause/resume, repeat, listening history and opt-out");
+    }
+
     public static void Run(string output)
     {
         var folder = Path.Combine(Path.GetFullPath(output), "audio-fixtures"); Directory.CreateDirectory(folder);

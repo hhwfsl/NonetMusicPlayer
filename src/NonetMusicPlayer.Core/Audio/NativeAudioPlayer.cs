@@ -13,7 +13,7 @@ using NonetMusicPlayer.Core.Streaming;
 
 namespace NonetMusicPlayer.Core.Audio;
 /// <summary>按需解码的原生音频后端。桌面与命令行共用设备恢复和解码资源生命周期。</summary>
-public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
+public sealed partial class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
 {
     private readonly object _gate = new();
     private readonly ExtensionAudioPipeline _extensionAudio = new();
@@ -21,7 +21,7 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
     public void SetExtensionProcessors(IReadOnlyList<NonetMusicPlayer.Core.Plugins.ExtensionPcmLease> processors) => _extensionAudio.SetProcessors(processors);
     private MiniAudioEngine? _engine;
     private AudioPlaybackDevice? _device;
-    private SoundFlow.Abstracts.SoundPlayerBase? _player;
+    private SoundFlow.Abstracts.SoundComponent? _player;
     private ISoundDataProvider? _data;
     private Stream? _stream;
     private AudioFormat? _decodedFormat;
@@ -44,16 +44,16 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
     public long PlaybackGeneration => Volatile.Read(ref _commandGeneration);
     public AudioBufferSnapshot BufferSnapshot
     {
-        get { lock (_gate) { var decoder = (_data is BufferedPcmDataProvider buffered ? buffered.Source : _data) as DecodedDataProvider; return new(_loadedSources, _releasedSources, _data is not null ? 1 : 0, decoder?.MaxDecodeSamples ?? 0, decoder?.DecodeCalls ?? 0); } }
+        get { lock (_gate) { var decoder = (ActiveData is BufferedPcmDataProvider buffered ? buffered.Source : ActiveData) as DecodedDataProvider; return new(_loadedSources, _releasedSources, ActiveData is not null ? 1 : 0, decoder?.MaxDecodeSamples ?? 0, decoder?.DecodeCalls ?? 0); } }
     }
     /// <summary>当前云端 PCM 缓冲容量；本地按需解码时为零，不包含完整歌曲数据。</summary>
-    public int CloudBufferBytes { get { lock (_gate) return (_data as BufferedPcmDataProvider)?.BufferBytes ?? 0; } }
+    public int CloudBufferBytes { get { lock (_gate) return (ActiveData as BufferedPcmDataProvider)?.BufferBytes ?? 0; } }
     public AudioFormat? DecodedFormat { get { lock (_gate) return _decodedFormat; } }
-    public bool IsPlaying { get { lock (_gate) return _player?.State == PlaybackState.Playing; } }
-    public TimeSpan Duration { get { lock (_gate) return TimeSpan.FromSeconds(_player?.Duration ?? 0); } }
+    public bool IsPlaying { get { lock (_gate) return PlayerRunning; } }
+    public TimeSpan Duration { get { lock (_gate) return TimeSpan.FromSeconds(PlayerDuration); } }
     public TimeSpan Position
     {
-        get { lock (_gate) return TimeSpan.FromSeconds(_player?.Time ?? 0); }
+        get { lock (_gate) return TimeSpan.FromSeconds(PlayerTime); }
         set
         {
             lock (_gate)
@@ -64,7 +64,7 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
                 if (running) _device!.Stop();
                 try
                 {
-                    if (!_player.Seek(TimeSpan.FromSeconds(Math.Clamp(value.TotalSeconds, 0, Math.Max(0, _player.Duration))), SeekOrigin.Begin)) throw new IOException("此音频源暂时无法跳转，请重试或切换歌曲。");
+                    if (!SeekPlayer(TimeSpan.FromSeconds(Math.Clamp(value.TotalSeconds, 0, Math.Max(0, PlayerDuration))))) throw new IOException("此音频源暂时无法跳转，请重试或切换歌曲。");
                 }
                 catch (Exception e) { AppLog.Error("Audio.Seek", "音频跳转失败", e); throw; }
                 finally { if (running) _device!.Start(); }
@@ -109,8 +109,7 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
             try
             {
                 // 保留原文件句柄播放，同时允许宿主原子替换标签副本；音频样本不会被中途改写。
-                _stream = Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "nonet-lan" ? Network.LanLibraryClient.OpenAudio(uri, cancellationToken)
-                    : uri is not null && uri.Scheme is "http" or "https" ? new LoopbackRangeStream(uri, cancellationToken) : new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                _stream = OpenSource(source, cancellationToken);
                 // 请求格式只是采样类型提示；采样率和声道数仍来自音源，必须检查实际输出。
                 var sourceGeneration = _sourceGeneration;
                 var decoded = new DecodedDataProvider(_engine!, _stream, e => DecodeFailed(sourceGeneration, e));
@@ -119,13 +118,23 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
                 {
                     var buffered = new BufferedPcmDataProvider(decoded, decoded.Format.Channels, cloud.CancelPendingReads); _data = buffered;
                     buffered.PrimeAsync(cancellationToken).GetAwaiter().GetResult();
-                    _player = new BufferedSoundPlayer(_engine!, decoded.Format, buffered) { Volume = _volume };
                 }
-                else _player = new SoundPlayer(_engine!, decoded.Format, _data) { Volume = _volume };
+                if (ContinuousOutput)
+                {
+                    _player = new ContinuousPlayer(this, _engine!, decoded.Format, new Segment(_data, _stream, null, null), sourceGeneration);
+                    _data = null; _stream = null;
+                }
+                else
+                {
+                    SoundFlow.Abstracts.SoundPlayerBase standard = _data is BufferedPcmDataProvider ready
+                        ? new BufferedSoundPlayer(_engine!, decoded.Format, ready) : new SoundPlayer(_engine!, decoded.Format, _data);
+                    standard.PlaybackEnded += Ended; _player = standard;
+                }
+                _player.Volume = _volume;
                 EnsureDevice(decoded.Format);
                 _extensionAudio.SampleRate = decoded.Format.SampleRate; _player.AddModifier(_extensionAudio);
-                _player.PlaybackEnded += Ended; _device!.MasterMixer.AddComponent(_player); cancellationToken.ThrowIfCancellationRequested();
-                AppLog.Info("Audio.Load", $"已载入音频会话 {sourceGeneration}，{decoded.Format.SampleRate} Hz / {decoded.Format.Channels} 声道，时长 {_player.Duration:0.000} 秒");
+                _device!.MasterMixer.AddComponent(_player); cancellationToken.ThrowIfCancellationRequested();
+                AppLog.Info("Audio.Load", $"已载入音频会话 {sourceGeneration}，{decoded.Format.SampleRate} Hz / {decoded.Format.Channels} 声道，时长 {PlayerDuration:0.000} 秒");
             }
             catch (Exception e) { ReleasePlayer(); cancellationToken.ThrowIfCancellationRequested(); AppLog.Error("Audio.Load", "音频载入失败", e); throw; }
         }
@@ -164,7 +173,7 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
                 {
                     if (_disposed || generation != _sourceGeneration) return;
                     if (_device?.IsRunning == true) _device.Stop();
-                    _player?.Pause();
+                    PauseImmediately();
                 }
                 AppLog.Error("Audio.Decode", $"音频会话 {generation} 的解码失败，已安全停止播放", exception);
                 NotifyFailure("audio.decode.failed", "音频解码失败，播放已停止。请重试、切换歌曲或检查音频文件。", commandGeneration);
@@ -186,14 +195,14 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
             if (_device is null && _decodedFormat is { } format) { EnsureDevice(format); _device!.MasterMixer.AddComponent(_player); }
             if (_device?.IsRunning == true) _device.Stop();
             if (_failedSource == _sourceGeneration) throw new InvalidOperationException("当前音频解码已失败，请重新载入或切换歌曲。");
-            if (_data is DecodedDataProvider { AtEnd: true } or BufferedPcmDataProvider { AtEnd: true }) _player.Seek(TimeSpan.Zero);
-            _lastDevicePosition = _player.Time; _lastDeviceAdvance = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { _player.Play(); if (_device?.IsRunning == false) _device.Start(); }
-            catch (Exception error) { _player.Pause(); ReleaseDevice(); throw new AudioOutputUnavailableException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Playback.AudioOutputCouldNotBeOpenedTheTrackAnd"), error); }
+            if (ActiveData is DecodedDataProvider { AtEnd: true } or BufferedPcmDataProvider { AtEnd: true }) SeekPlayer(TimeSpan.Zero);
+            _lastDevicePosition = PlayerTime; _lastDeviceAdvance = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { if (_player is ContinuousPlayer player) player.Play(); else ((SoundFlow.Abstracts.SoundPlayerBase)_player).Play(); if (_device?.IsRunning == false) _device.Start(); }
+            catch (Exception error) { PauseImmediately(); ReleaseDevice(); throw new AudioOutputUnavailableException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Playback.AudioOutputCouldNotBeOpenedTheTrackAnd"), error); }
         }
     }
-    public void Pause() { lock (_gate) { Interlocked.Increment(ref _commandGeneration); _player?.Pause(); try { if (_device?.IsRunning == true) _device.Stop(); } catch (Exception error) { AppLog.Warning("Audio.Output", "暂停不可用设备失败，保留音频源", error); } } }
-    public void Stop() { lock (_gate) { Interlocked.Increment(ref _commandGeneration); _player?.Pause(); try { if (_device?.IsRunning == true) _device.Stop(); } catch (Exception error) { AppLog.Warning("Audio.Output", "停止不可用设备失败", error); ReleaseDevice(); } _player?.Stop(); } }
+    public void Pause() { lock (_gate) { Interlocked.Increment(ref _commandGeneration); PauseImmediately(); try { if (_device?.IsRunning == true) _device.Stop(); } catch (Exception error) { AppLog.Warning("Audio.Output", "暂停不可用设备失败，保留音频源", error); } } }
+    public void Stop() { lock (_gate) { Interlocked.Increment(ref _commandGeneration); PauseImmediately(); try { if (_device?.IsRunning == true) _device.Stop(); } catch (Exception error) { AppLog.Warning("Audio.Output", "停止不可用设备失败", error); ReleaseDevice(); } if (_player is ContinuousPlayer player) { player.Prepare(null); player.Seek(TimeSpan.Zero); } else (_player as SoundFlow.Abstracts.SoundPlayerBase)?.Stop(); } }
     private void ReleaseDevice()
     {
         if (_device is null) return;
@@ -204,7 +213,7 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
     }
     private void RebindOutput()
     {
-        Interlocked.Increment(ref _commandGeneration); _player?.Pause(); ReleaseDevice();
+        Interlocked.Increment(ref _commandGeneration); PauseImmediately(); ReleaseDevice();
         if (_decodedFormat is not { } format) return;
         EnsureDevice(format); if (_player is not null) _device!.MasterMixer.AddComponent(_player);
     }
@@ -223,16 +232,16 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
             var disappeared = _device is not null && !_engine.PlaybackDevices.Any(d => d.Name == _activeDeviceName);
             var changedDefault = _device is not null && _deviceName == "Playback.SystemDefault" && !string.IsNullOrEmpty(defaultName) && _activeDeviceName != defaultName;
             var stuck = false;
-            if (_player.State == PlaybackState.Playing)
+            if (PlayerRunning)
             {
-                if (Math.Abs(_player.Time - _lastDevicePosition) > .01) { _lastDevicePosition = _player.Time; _lastDeviceAdvance = System.Diagnostics.Stopwatch.GetTimestamp(); }
-                var buffering = _data is BufferedPcmDataProvider { IsBuffering: true };
+                if (Math.Abs(PlayerTime - _lastDevicePosition) > .01) { _lastDevicePosition = PlayerTime; _lastDeviceAdvance = System.Diagnostics.Stopwatch.GetTimestamp(); }
+                var buffering = ActiveData is BufferedPcmDataProvider { IsBuffering: true };
                 if (buffering) _lastDeviceAdvance = System.Diagnostics.Stopwatch.GetTimestamp();
                 stuck = _device?.IsRunning != true || !buffering && System.Diagnostics.Stopwatch.GetElapsedTime(_lastDeviceAdvance).TotalSeconds > 3;
             }
             var restored = _device is null && _engine.PlaybackDevices.Length > 0;
             if (!disappeared && !changedDefault && !stuck && !restored) return;
-            var position = _player.Time;
+            var position = PlayerTime;
             if (disappeared || stuck) _deviceName = "Playback.SystemDefault";
             var available = true;
             try { RebindOutput(); }
@@ -254,10 +263,32 @@ public sealed class NativeAudioPlayer : IAudioPlayer, IExtensionAudioHost
         try { if (_device?.IsRunning == true) _device.Stop(); }
         catch (Exception error) { AppLog.Warning("Audio.Output", "释放音频源时设备不可用", error); ReleaseDevice(); }
         // 释放资源不同于用户停止；不要对即将释放的解码器归零跳转，断开的音源无法完成额外网络请求。
-        if (_player is not null) { _player.PlaybackEnded -= Ended; _player.Pause(); _device?.MasterMixer.RemoveComponent(_player); _player.Dispose(); _player = null; }
+        if (_player is not null)
+        {
+            if (_player is SoundFlow.Abstracts.SoundPlayerBase standard) standard.PlaybackEnded -= Ended;
+            PauseImmediately(); _device?.MasterMixer.RemoveComponent(_player); _player.Dispose();
+            if (_player is ContinuousPlayer player) { player.Release(); _releasedSources++; }
+            _player = null;
+        }
         if (_data is not null) { _data.Dispose(); _releasedSources++; } _data = null; _stream?.Dispose(); _stream = null; _decodedFormat = null;
     }
-    public void Dispose() { _outputMonitor.Dispose(); lock (_gate) { if (_disposed) return; _disposed = true; ReleasePlayer(); ReleaseDevice(); _engine?.Dispose(); _engine = null; } }
+    public void Dispose()
+    {
+        _outputMonitor.Dispose();
+        Task[] preparing;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true; _shutdown.Cancel(); ReleasePlayer(); ReleaseDevice();
+            preparing = _preparations.ToArray();
+        }
+        // 预读任务可能正在使用解码器工厂，必须在锁外等待完成后才能销毁引擎。
+        try { Task.WhenAll(preparing).GetAwaiter().GetResult(); }
+        catch (Exception error) { AppLog.Warning("Audio", "退出时已取消下一首预读", error); }
+        // 跨曲时旧音源已移出实时线程，退出前等它释放完解码器。
+        _retirements.Signal(); _retirements.Wait(); _retirements.Dispose();
+        _engine?.Dispose(); _engine = null; _shutdown.Dispose();
+    }
 
     /// <summary>保留解码器真实 PCM 格式，包括 StreamDataProvider 隐藏的声道数。</summary>
     private sealed class DecodedDataProvider : ISoundDataProvider

@@ -74,6 +74,15 @@ public sealed partial class MainWindow
             TrackItem Track(int n = 0) => vm.CommandTracks.FirstOrDefault(t => t.Id == Arg(n)) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.TrackNotFound"));
             Playlist Playlist(int n = 0) => vm.Playlists.FirstOrDefault(p => p.Id == Arg(n)) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.PlaylistNotFound"));
             PluginManifest Plugin() => vm.Plugins.Installed.FirstOrDefault(p => p.Id == Arg(0)) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.PluginNotFound"));
+            // 与设置页共享同一配置对象，避免命令执行后控件继续编辑旧配置。
+            void SetAccent(string mode, string color)
+            {
+                SettingsContract.Validate("accent", JsonValue.Create(color));
+                vm.Settings.Accent = color;
+                vm.Settings.AccentFromCover = mode == "cover";
+                vm.Settings.AccentFromBackground = mode == "background";
+                vm.ApplySettings();
+            }
             JsonNode? data = null;
             var errorsBefore = vm.ErrorRevision;
             ++window._executingCommand;
@@ -83,6 +92,19 @@ public sealed partial class MainWindow
                 switch (command.Name)
                 {
                     case "status": data = new JsonObject { ["title"] = vm.CurrentTrack?.Title, ["trackId"] = vm.CurrentTrack?.Id, ["playing"] = vm.IsPlaying, ["position"] = vm.PlaybackPosition, ["duration"] = vm.PlaybackDuration, ["volume"] = vm.Volume, ["source"] = vm.PlayingSourcePage }; break;
+                    case "sleep.start":
+                    case "sleep.cancel":
+                    case "sleep.status":
+                        if (command.Name == "sleep.start") window.SetSleepTimer(PlaybackCommandOptions.SleepDuration(command));
+                        if (command.Name == "sleep.cancel") window.SetSleepTimer(null);
+                        data = PlaybackCommandOptions.SleepStatus(window.SleepDeadline, window.SleepDuration); break;
+                    case "player.gapless":
+                        if (command.Arguments.Count > 0)
+                        {
+                            vm.Settings.GaplessPlayback = PlaybackCommandOptions.Gapless(command);
+                            vm.ApplySettings();
+                        }
+                        data = JsonValue.Create(vm.Settings.GaplessPlayback); break;
                     case "player.play":
                         if (command.Arguments.Count == 0) await vm.SetPlayingAsync(true);
                         else if (vm.CommandTracks.FirstOrDefault(t => t.Id == Arg(0)) is { } knownTrack)
@@ -162,12 +184,44 @@ public sealed partial class MainWindow
                         vm.RefreshPlaybackState(); vm.Save(playbackOnly: true);
                         data = vm.Storage.ListeningJournal.Page(command.Arguments.Count > 0 ? Arg(0) : "session", command.Arguments.Count > 1 ? CommandResults.Integer(command, 1, 1, 500) : 100,
                             command.Arguments.Count > 2 ? CommandResults.Integer(command, 2, 0, int.MaxValue) : 0, command.Arguments.Count > 3 ? Arg(3) : null); break;
+                    case "settings.open":
+                    case "settings.back":
+                    {
+                        var page = window.SettingsPage();
+                        var group = command.Arguments.FirstOrDefault()?.ToLowerInvariant();
+                        if (group != null && !page.Groups.Contains(group))
+                            throw new FormatException("nonet settings open [" + string.Join("|", page.Groups) + "]");
+                        if (command.Name == "settings.open") page.NavigateToGroup(group);
+                        else page.GoBack();
+                        vm.Navigate("settings");
+                        data = new JsonObject { ["group"] = page.CurrentGroup, ["groups"] = Strings(page.Groups) };
+                        break;
+                    }
+                    case "settings.accent":
+                    {
+                        if (command.Arguments.Count > 0)
+                        {
+                            var mode = Arg(0).ToLowerInvariant();
+                            if (mode is not ("cover" or "background" or "manual") || mode != "manual" && command.Arguments.Count > 1)
+                                throw new FormatException("nonet settings accent [manual|cover|background] [#RRGGBB]");
+                            var color = command.Arguments.ElementAtOrDefault(1) ?? vm.Settings.Accent;
+                            SetAccent(mode, color);
+                        }
+                        await vm.BackgroundAccentUpdate;
+                        data = new JsonObject { ["mode"] = vm.Settings.AccentFromCover ? "cover" : vm.Settings.AccentFromBackground ? "background" : "manual",
+                            ["color"] = vm.CoverAccent ?? vm.Settings.Accent };
+                        break;
+                    }
                     case "settings.list": data = JsonSerializer.SerializeToNode(vm.Settings, AppStorage.Json); break;
                     case "settings.get": var settings = JsonSerializer.SerializeToNode(vm.Settings, AppStorage.Json)!.AsObject(); var key = settings.Select(p => p.Key).FirstOrDefault(k => k.Equals(Arg(0), StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.UnknownSetting")); data = settings[key]?.DeepClone(); break;
                     case "settings.set":
                         var updated = JsonSerializer.SerializeToNode(vm.Settings, AppStorage.Json)!.AsObject(); var setting = updated.Select(p => p.Key).FirstOrDefault(k => k.Equals(Arg(0), StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.UnknownSetting"));
                         if (vm.IsLyricsTimingActive && setting.Equals("playMode", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(L10n.T("LyricsTiming.PlaybackRestricted"));
                         var value = CommandResults.ParseSettingValue(Arg(1)); SettingsContract.Validate(setting, value); updated[setting] = value;
+                        if (setting == "gaplessPlayback") { vm.Settings.GaplessPlayback = value!.GetValue<bool>(); vm.ApplySettings(); break; }
+                        if (setting == "accent") { SetAccent("manual", value!.GetValue<string>()); break; }
+                        if (setting == "accentFromCover") { vm.Settings.AccentFromCover = value!.GetValue<bool>(); vm.ApplySettings(); break; }
+                        if (setting == "accentFromBackground") { vm.Settings.AccentFromBackground = value!.GetValue<bool>(); vm.ApplySettings(); break; }
                         if (setting.Equals("startOnLogin", StringComparison.OrdinalIgnoreCase))
                         { if (!vm.SetStartOnLogin(value!.GetValue<bool>())) throw new IOException(L10n.T("Startup.ChangeFailed")); break; }
                         var replacement = updated.Deserialize<AppSettings>(AppStorage.Json) ?? throw new InvalidDataException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.InvalidSettings"));

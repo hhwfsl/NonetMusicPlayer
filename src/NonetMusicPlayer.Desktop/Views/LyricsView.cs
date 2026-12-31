@@ -70,7 +70,7 @@ public sealed class LyricsView : UserControl, IDisposable
         var legacyAnchor = new Border { Name = "LyricsMore", IsVisible = false };
         var left = Ui.Stack(_art, _title, _artist, legacyAnchor);
         left.Name = "LyricsInfo";
-        left.VerticalAlignment = VerticalAlignment.Center; left.HorizontalAlignment = HorizontalAlignment.Right; left.Margin = new Thickness(12, 12, 12, 12); left.Spacing = 18;
+        left.VerticalAlignment = VerticalAlignment.Center; left.HorizontalAlignment = HorizontalAlignment.Stretch; left.Margin = new Thickness(12, 12, 12, 12); left.Spacing = 18;
         _list = new ListBox
         {
             Name = "LyricLines", ItemsSource = _displayLines, AutoScrollToSelectedItem = false, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0),
@@ -129,10 +129,20 @@ public sealed class LyricsView : UserControl, IDisposable
         _list.PointerCaptureLost += (_, _) => { if (_lastTouch is null) return; _lastTouch = null; _touchScrolling = false; if (_previewing) FindPreviewLine(); };
         vm.PropertyChanged += Changed; vm.LyricLines.CollectionChanged += LyricsChanged;
         vm.SettingsChanged += SettingsChanged;
+        _accentBrush = Ui.Brush("AccentBrush") as SolidColorBrush;
+        if (_accentBrush != null) _accentBrush.PropertyChanged += AccentFrame;
         L10n.LanguageChanged += LanguageChanged;
         UpdateText(); UpdateTrack(); RebuildLyrics();
     }
     public bool IsPreviewing => _previewing;
+    private readonly SolidColorBrush? _accentBrush;
+    // 逐字控件使用颜色值，随主题画笔更新颜色即可，不在过渡的每一帧重新测量歌词。
+    private void AccentFrame(object? sender, AvaloniaPropertyChangedEventArgs args)
+    {
+        if (_disposed || args.Property != SolidColorBrush.ColorProperty || !string.IsNullOrEmpty(_owner.InterfaceLyricsProfile?.ActiveColor)) return;
+        foreach (var line in _realizedLines) line.TextColor = _accentBrush!.Color;
+        RefreshWordColors();
+    }
     private void SettingsChanged(object? sender, EventArgs e)
     {
         foreach (var text in _realizedLines)
@@ -201,8 +211,11 @@ public sealed class LyricsView : UserControl, IDisposable
     private void ResizeLayout()
     {
         var narrow = Bounds.Width < 720;
+        // 封面和文字的中心只随窗口改变；固定两行标题与一行歌手，换曲不改变整组高度。
+        _title.MaxLines = 2; _title.LineHeight = narrow ? 27 : 35; _title.Height = _title.LineHeight * 2;
+        _artist.MaxLines = 1; _artist.LineHeight = _artist.Height = 22;
         var artSize = Math.Clamp(Bounds.Width * (narrow ? .27 : .30), 130, 350);
-        artSize = Math.Min(artSize, Math.Max(130, Bounds.Height - 180));
+        artSize = Math.Min(artSize, Math.Max(70, Bounds.Height - 158));
         _art.Width = _art.Height = artSize; _title.FontSize = narrow ? 20 : 26;
         _layout.ColumnDefinitions[0].Width = new GridLength(narrow ? .36 : .43, GridUnitType.Star);
         _layout.ColumnDefinitions[1].Width = new GridLength(narrow ? .64 : .57, GridUnitType.Star);
@@ -459,6 +472,7 @@ public sealed class LyricsView : UserControl, IDisposable
         if (_disposed) return; _disposed = true;
         _vm.PropertyChanged -= Changed; _vm.LyricLines.CollectionChanged -= LyricsChanged; L10n.LanguageChanged -= LanguageChanged;
         _vm.SettingsChanged -= SettingsChanged;
+        if (_accentBrush != null) _accentBrush.PropertyChanged -= AccentFrame;
         _previewSettled.Stop(); _resumeFollow.Stop(); StopScroll();
         if (_scroll is not null) _scroll.ScrollChanged -= ScrollChanged;
         _cover.Source = null; _list.ItemsSource = null; _displayLines.Clear();

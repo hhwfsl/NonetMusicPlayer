@@ -121,7 +121,7 @@ public sealed class PlayerDialog : Window
         input.KeyDown += (_, e) => { if (e.Key == Key.Enter) { dialog.Close(new PlaylistCreation(input.Text, false)); e.Handled = true; } };
         return dialog.ShowDialog<PlaylistCreation?>(owner);
     }
-    private PlayerDialog(string title, string description, Control? content, Action<PlayerDialog> accept, string acceptText)
+    internal PlayerDialog(string title, string description, Control? content, Action<PlayerDialog> accept, string acceptText)
     {
         InputCommitService.Install(this);
         WindowDecorations = WindowDecorations.None; CanResize = false; Width = 560; SizeToContent = SizeToContent.Height;

@@ -21,6 +21,9 @@ internal static class TuiInteractionChecks
             var form = TuiForm.FromCommand(action, name => name == "json-value" ? "1" : "value", _ => []);
             Require(CommandLineParser.Parse(form.Build()).Name == action.Name, "Keyboard form preserves public command syntax: " + action.Name);
         }
+        tui.SelectPage("Search"); Press(Key(ConsoleKey.S, 's'));
+        Require(tui.Form?.Fields[0].Value == "global" && tui.Form.Fields[0].Choices.Contains("local"), "Search defaults to global with local scope available");
+        Press(Key(ConsoleKey.Escape)); tui.SelectPage("Music");
         Press(Key(ConsoleKey.F7)); Require(tui.Page == "Music", "Function keys do not select pages");
         foreach (var unused in Enumerable.Range(0, 7)) Press(Key(ConsoleKey.Tab));
         Require(tui.Page == "Settings", "Tab reaches settings");

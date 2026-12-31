@@ -26,7 +26,7 @@ public sealed partial class MainViewModel
     internal IEnumerable<TrackItem> SourceTracks(string page)
     {
         if (page.StartsWith("lan:", StringComparison.Ordinal)) return LanSourceTracks(page);
-        if (page == "cloud-search") { var sources = Plugins.MusicSearchSources.Select(p => p.Id).ToHashSet(StringComparer.Ordinal); return _cloudSearchTracks.Where(t => sources.Contains(t.ProviderId!)); }
+        if (page == "cloud-search") { var sources = Plugins.MusicSearchSources.Select(p => p.Id).ToHashSet(StringComparer.Ordinal); return _cloudSearchTracks.Where(t => t.ProviderId is null || sources.Contains(t.ProviderId)); }
         if (page == "temporary") return _temporaryTracks;
         var providers = Plugins.Installed.Where(p => p.Enabled).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         bool Available(TrackItem t) => t.ProviderId is null || t.ProviderId.StartsWith("lan:", StringComparison.Ordinal) || providers.Contains(t.ProviderId);
@@ -319,7 +319,7 @@ public sealed partial class MainViewModel
         var undoCount = _undo.Count;
         State.Playlists.Remove(playlist); State.PlaylistVisits.Remove(playlist.Id); Playlists.Remove(playlist);
         _undo.Push(() => { State.Playlists.Insert(Math.Min(index, State.Playlists.Count), playlist); Playlists.Insert(Math.Min(index, Playlists.Count), playlist); });
-        if (PlayingPlaylistId == playlist.Id) { PlayingSourcePage = "library"; _explicitQueueIds = null; _playingList = SourceTracks("library").ToList(); }
+        if (PlayingPlaylistId == playlist.Id) { PlayingSourcePage = "library"; _explicitQueueIds = null; _playingList = SourceTracks("library").ToList(); NotifyPlaybackQueueChanged(); }
         PruneUnreferencedTracks();
         GroupUndoActions(undoCount);
         if (Page == "playlist:" + playlist.Id) Navigate("library");
@@ -397,7 +397,7 @@ public sealed partial class MainViewModel
                 foreach (var p in State.Playlists) if (!p.IsSourceLinked && orders.TryGetValue(p.Id, out var order)) p.TrackIds = order;
                 ObserveTracks(); SyncFavoriteFlags();
             });
-            ObserveTracks(); _playingList.RemoveAll(t => ids.Contains(t.Id));
+            ObserveTracks(); _playingList.RemoveAll(t => ids.Contains(t.Id)); NotifyPlaybackQueueChanged();
             if (CurrentTrack is not null && ids.Contains(CurrentTrack.Id)) { StopPlayback(); _audioLoaded = false; CurrentTrack = null; }
         }
         GroupUndoActions(undoCount);

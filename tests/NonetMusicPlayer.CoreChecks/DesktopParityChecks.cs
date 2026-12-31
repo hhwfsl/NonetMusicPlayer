@@ -23,8 +23,23 @@ internal static class DesktopParityChecks
         {
             var router = new PlayerCommandRouter(session) { UnknownCommandsAsOutput = true };
             async Task<JsonNode?> Run(string command) { var result = await router.ExecuteAsync(command); Require(result.Success, command + ": " + result.Message); return result.Data; }
+            // 计时器只属于会话，修改无效时不得撤销上一次成功的倒计时。
+            Require((await Run("sleep start 2 hours"))!["durationMinutes"]!.GetValue<int>() == 120, "Timer accepts hours");
+            foreach (var bad in new[] { "0", "-1", "1.5", "1 seconds", "169 hours", "10081", "2147483647 h" })
+                Require(!(await router.ExecuteAsync("sleep start " + bad)).Success, "Timer rejects " + bad);
+            Require((await Run("sleep status"))!["durationMinutes"]!.GetValue<int>() == 120, "Invalid duration leaves timer running");
+            Require((await Run("sleep start 1"))!["remainingSeconds"]!.GetValue<int>() is 59 or 60, "Minute is default");
+            Require(!(await Run("sleep cancel"))!["active"]!.GetValue<bool>(), "Timer cancelled");
+            Require((await Run("player gapless"))!.GetValue<bool>(), "Gapless enabled by default");
+            await Run("player gapless off");
+            Require(!(await Run("settings get gaplessPlayback"))!.GetValue<bool>(), "Gapless command uses stored settings");
+            await Run("settings set gaplessPlayback true");
+            Require((await Run("player gapless"))!.GetValue<bool>(), "Generic toggle reflected by command");
+            Require(!(await router.ExecuteAsync("settings set gaplessPlayback 1")).Success, "Boolean required");
             var folders = (await Run("playlist from-folders " + Quote(media)))!.AsArray(); listId = folders[0]!["id"]!.GetValue<string>();
             Require(session.State.Tracks.Count == 12 && session.State.Playlists.Single(p => p.Id == listId).TrackIds.Count == 12, "Folder playlist and deduplicated import");
+            var global = await Run("music query global 音乐");
+            Require(global!["playlists"]!.AsArray().Any(p => p!["id"]!.GetValue<string>() == listId), "Global playlist exposes the queue-play ID");
             var source = session.State.Playlists.Single(p => p.Id == listId).TrackIds.ToArray();
             current = source[3]; await Run("player mode shuffle"); await Run("queue play " + listId + " " + current);
             async Task<string[]> Queue() => (await Run("queue list"))!.AsArray().Select(t => t!["id"]!.GetValue<string>()).ToArray();
@@ -63,11 +78,13 @@ internal static class DesktopParityChecks
             followedId = await Search(session, router, output);
             await Run("player stop"); Require(!audio.IsPlaying && audio.Position == TimeSpan.Zero, "Stop resets audio without discarding queue");
             Require((await router.ExecuteAsync("missing command")).Operation == "command.unknown", "Unknown CLI commands are ordinary output");
+            await Run("player gapless off"); await Run("sleep start 1 hours");
             await Run("queue play " + listId + " " + current); await Run("queue move " + source[0] + " 6"); moved = await Queue(); await Run("player pause");
         }
         await using (var reopened = new HeadlessPlayerSession(data, new Audio()))
         {
             var router = new PlayerCommandRouter(reopened);
+            Require(!reopened.State.Settings.GaplessPlayback && !(await router.ExecuteAsync("sleep status")).Data!["active"]!.GetValue<bool>(), "Only playback preference survives restart");
             var queue = (await router.ExecuteAsync("queue list")).Data!.AsArray().Select(t => t!["id"]!.GetValue<string>());
             Require(queue.SequenceEqual(moved) && reopened.State.ManualQueueOrder, "Actual queue order persists across restart");
             var deadline = DateTime.UtcNow.AddSeconds(8);
@@ -110,9 +127,17 @@ internal static class DesktopParityChecks
                 var tracks = result.Data!["items"]!.AsArray(); Require(query == "header:empty" ? tracks.Count == 0 : tracks.Count == 1 && tracks[0]!["title"]!.GetValue<string>() == query, "Each keyword/source replaces previous CLI results");
             }
         }
+        // 三个来源故意给出同名游标，翻页不能互相覆盖。
+        var global = await router.ExecuteAsync("music query global header:pages");
+        Require(global.Success && global.Data!["items"]!.AsArray().Count == 3 && global.Data["hasMore"]!.GetValue<bool>(), "All enabled sources included");
+        var more = await router.ExecuteAsync("music more");
+        Require(more.Data!["items"]!.AsArray().Count == 6 && !more.Data["hasMore"]!.GetValue<bool>(), "Independent global cursors");
+        Require((await router.ExecuteAsync("music more")).Data!["items"]!.AsArray().Count == 6, "Exhausted sources do not duplicate items");
         var pages = await router.ExecuteAsync("music query " + sources[0].Id + " header:pages"); Require(pages.Success && pages.Data!["hasMore"]!.GetValue<bool>(), "CLI page cursor");
         Require((await router.ExecuteAsync("music more")).Data!["items"]!.AsArray().Count == 2, "CLI next page appends");
         var id = pages.Data!["items"]![0]!["id"]!.GetValue<string>(); Require((await router.ExecuteAsync("favorite add " + Quote(id))).Success, "Search result can be imported by stable ID");
+        var artists = await router.ExecuteAsync("music query global Header");
+        Require(artists.Data!["artists"]!.AsArray().Any(a => a!.GetValue<string>() == "Header search fixture"), "Global matches library artists");
         Require((await router.ExecuteAsync("plugins state " + sources[0].Id)).Success, "CLI extension state uses Contract v2");
         Require((await router.ExecuteAsync("plugins reload " + sources[0].Id)).Success && (await router.ExecuteAsync("music query " + sources[0].Id + " header:first")).Success, "Extension reload recreates process and handshake");
         session.Plugins.Configure(sources[0], """{"apiKey":"fixture-private-config","label":"public"}""");

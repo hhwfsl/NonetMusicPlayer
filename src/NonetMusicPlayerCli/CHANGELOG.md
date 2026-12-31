@@ -1,5 +1,11 @@
 # NonetMusicPlayerCli Changelog
 
+## 0.4.1-beta · 2026-12-31
+
+- 新增 `sleep start/status/cancel`，支持整分钟、整小时和空闲时自动退出。
+- 默认开启无缝播放，支持 `player gapless` 和设置页开关。切歌按实际队列衔接，暂停与继续加入短淡化。
+- `music query global` 汇总可见曲库、歌单、艺术家和已启用音源。各来源独立分页。TUI 搜索默认使用全局范围。
+
 ## 0.4.0-beta.36 · 2026-11-23
 
 - 新增 `plugins check-updates`、`plugins update`、`data info`、`data backup-directory`。远程插件安装记住来源仓库，更新验证包的平台、稳定 ID 和版本。

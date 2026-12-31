@@ -34,9 +34,11 @@ internal sealed partial class ConsoleTuiView
         var startTab = 0;
         while (startTab < _page && string.Join(" ", labels.Skip(startTab).Take(_page - startTab + 1)).EnumerateRunes().Sum(Cells) > width - 4) startTab++;
         Line((startTab > 0 ? "‹ " : "") + string.Join(" ", labels.Skip(startTab)));
-        Line("│ " + (_view?.Title ?? "—") + " · " + (_view?.Artist ?? ""));
         var barWidth = Math.Clamp(width - 35, 4, 48); var position = _view?.Position ?? 0; var duration = _view?.Duration ?? 0;
         var filled = (int)Math.Clamp(duration > 0 ? position / duration * barWidth : 0, 0, barWidth);
+        var timer = _view?.SleepDeadline is { } deadline
+            ? LocalizationCatalog.Get("Desktop.Sleep") + " " + Time(Math.Max(0, (deadline - DateTimeOffset.UtcNow).TotalSeconds)) : "";
+        Line("│ " + (timer.Length > 0 ? timer + " · " : "") + (_view?.Title ?? "—") + " · " + (_view?.Artist ?? ""));
         Line("│ [" + new string('━', filled) + new string('─', barWidth - filled) + $"] {Time(position)} / {Time(duration)}  {_view?.Volume ?? 0:0}%  {T(_view?.Mode ?? "RepeatAll")}");
         Line("├" + new string('─', width - 1));
         var rows = Math.Max(1, height - 8);

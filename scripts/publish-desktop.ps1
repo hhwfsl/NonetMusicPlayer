@@ -92,7 +92,11 @@ foreach ($target in $targets) {
         [IO.Directory]::CreateDirectory($macos) | Out-Null
         [IO.Directory]::CreateDirectory($resources) | Out-Null
         Get-ChildItem -LiteralPath $binary | Move-Item -Destination $macos
-        Copy-Item -LiteralPath (Join-Path $repositoryRoot "scripts/macos/Info.plist") -Destination (Join-Path $bundle "Info.plist")
+        # 应用包使用三段纯数字版本，内部构建号延续原有的千位编号。
+        $macVersion = [version]($version.Split('-')[0])
+        $buildNumber = $macVersion.Major * 1000000 + $macVersion.Minor * 1000 + $macVersion.Build
+        $info = [IO.File]::ReadAllText((Join-Path $repositoryRoot 'scripts/macos/Info.plist'))
+        [IO.File]::WriteAllText((Join-Path $bundle 'Info.plist'), $info.Replace('@VERSION@', $macVersion.ToString()).Replace('@BUILD@', [string]$buildNumber), [Text.UTF8Encoding]::new($false))
         Write-MacIcon (Join-Path $resources "app.icns")
         [IO.File]::WriteAllText((Join-Path $resources "THIRD_PARTY_NOTICES.txt"), $notices, [Text.UTF8Encoding]::new($false))
     } else {

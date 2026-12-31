@@ -2,6 +2,8 @@ namespace NonetMusicPlayer.Core.Runtime;
 
 public sealed record TuiItem(string Id, string Title, string Detail)
 {
+    public string? SearchGroup { get; init; }
+    public string? Artist { get; init; }
     public bool IsSourceLinked { get; init; }
 }
 public sealed record TuiSnapshot(string Title, string Artist, bool Playing, double Position, double Duration, double Volume, string Mode,
@@ -12,6 +14,8 @@ public sealed record TuiSnapshot(string Title, string Artist, bool Playing, doub
     public IReadOnlyDictionary<string, IReadOnlyList<TuiItem>> PlaylistTracks { get; init; } = new Dictionary<string, IReadOnlyList<TuiItem>>();
     public System.Text.Json.Nodes.JsonObject Settings { get; init; } = new();
     public IReadOnlyList<TuiItem> Queue { get; init; } = [];
+    public DateTimeOffset? SleepDeadline { get; init; }
+    public IReadOnlyList<TuiItem> SearchGroups { get; init; } = [];
     public IReadOnlyList<TuiItem> SearchResults { get; init; } = [];
     public IReadOnlyList<TuiItem> SearchSources { get; init; } = [];
     public IReadOnlyList<TuiItem> Devices { get; init; } = [];
@@ -26,7 +30,8 @@ public sealed partial class HeadlessPlayerSession
         await _gate.WaitAsync(token);
         try
         {
-            TuiItem Item(StoredMusicTrack t) => new(t.Id, t.Metadata.Title, t.Metadata.Artist + " · " + t.Metadata.Album);
+            AdvanceGapless();
+            TuiItem Item(StoredMusicTrack t) => new(t.Id, t.Metadata.Title, t.Metadata.Artist + " · " + t.Metadata.Album) { Artist = t.Metadata.Artist };
             var index = State.Tracks.Concat(State.RecentTemporaryTracks).DistinctBy(t => t.Id).ToDictionary(t => t.Id);
             return new(Current?.Metadata.Title ?? "—", Current?.Metadata.Artist ?? "", _loaded && _audio.IsPlaying, _loaded ? _audio.Position.TotalSeconds : State.LastPosition,
                 Current?.Metadata.DurationSeconds ?? 0, State.Settings.Volume, State.Settings.PlayMode.ToString(), VisibleLibraryTracks().Select(Item).ToArray(),
@@ -41,7 +46,10 @@ public sealed partial class HeadlessPlayerSession
                     .Concat(_lanPeers.Values.SelectMany(peer => peer.Catalog.Playlists.Select(p => new KeyValuePair<string, IReadOnlyList<TuiItem>>(RemotePlaylistId(peer, p), p.TrackIds.Select(id => _lanTracks.GetValueOrDefault("lan:" + peer.DeviceId + ":" + id)).OfType<StoredMusicTrack>().Select(Item).ToArray())))).ToDictionary(p => p.Key, p => p.Value),
                 Settings = System.Text.Json.JsonSerializer.SerializeToNode(State.Settings, Persistence.CoreJson.Options)!.AsObject(),
                 Queue = _queue.Select(Item).ToArray(), SearchResults = _musicResults.Where(t => !IsLanTrack(t) || _lanTracks.ContainsKey(t.Id)).Select(Item).ToArray(),
-                SearchSources = new[] { new TuiItem("local", "Local", "") }.Concat(Plugins.MusicSearchSources.Select(p => new TuiItem(p.Id, p.MusicSearch!.Label, ""))).ToArray(),
+                SleepDeadline = _sleepDeadline,
+                SearchGroups = SearchPlaylists().Select(p => new TuiItem(p.Id, p.Name, Localization.LocalizationCatalog.Get("Tui.Playlists")) { SearchGroup = "playlist" })
+                    .Concat(SearchArtists().Select(a => new TuiItem(a, a, Localization.LocalizationCatalog.Get("Tui.Artist")) { SearchGroup = "artist" })).ToArray(),
+                SearchSources = new[] { new TuiItem("global", Localization.LocalizationCatalog.Get("Desktop.Global"), ""), new TuiItem("local", Localization.LocalizationCatalog.Get("Library.MusicLibrary"), "") }.Concat(Plugins.MusicSearchSources.Select(p => new TuiItem(p.Id, p.MusicSearch!.Label, ""))).ToArray(),
                 Devices = _lanPeers.Values.Select(p => new TuiItem(p.DeviceId, p.Name, p.Reachable ? "ON" : "OFF")).ToArray(),
                 HourlySeconds = HourlyStatistics(24).Select(h => h!["seconds"]!.GetValue<double>()).ToArray()
             };

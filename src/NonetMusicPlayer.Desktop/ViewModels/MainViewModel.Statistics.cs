@@ -29,7 +29,7 @@ public sealed partial class MainViewModel
         catch { _listeningPosition = PlaybackPosition; _previouslyListening = false; }
         _listeningJournal.Observe(_listeningClock.GetUtcNow(), _listeningPosition, _previouslyListening, Volume, Settings.PlayMode, Settings.DeviceName, (int)_listeningClock.GetLocalNow().Offset.TotalMinutes);
     }
-    private void UpdateListeningStatistics()
+    private void UpdateListeningStatistics(double? completedPosition = null)
     {
         // 同时要求解码位置前进和单调时钟前进；界面延迟不会丢掉已播放的音频，暂停与跳转不计入。
         try
@@ -37,7 +37,7 @@ public sealed partial class MainViewModel
             var now = _listeningClock.GetTimestamp();
             if (!_hasListeningAnchor) { ResetListeningAnchor(); return; }
             var elapsed = _listeningClock.GetElapsedTime(_listeningTimestamp, now).TotalSeconds;
-            var position = _audioLoaded ? _audio.Position.TotalSeconds : PlaybackPosition;
+            var position = completedPosition ?? (_audioLoaded ? _audio.Position.TotalSeconds : PlaybackPosition);
             var playing = _audioLoaded && _audio.IsPlaying;
             var advance = position - _listeningPosition;
             var finishedTail = _previouslyListening && !playing && _audioLoaded && position >= _audio.Duration.TotalSeconds - .1;

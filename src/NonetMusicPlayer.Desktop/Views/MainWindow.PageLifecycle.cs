@@ -26,7 +26,9 @@ public sealed partial class MainWindow
         var key = _vm!.Settings.Language + "|" + _vm.Storage.Root + "|" + _vm.Storage.BackupFolder + "|" + _vm.Lyrics.Folder + "|" + string.Join(";", _vm.Plugins.Installed.Where(p => p.Enabled).Select(p => p.Id + ":" + p.Version));
         if (_cachedSettings is null || !ReferenceEquals(_cachedSettingsProfile, _vm.Settings) || _cachedSettingsKey != key)
         {
-            _cachedSettings?.Dispose(); _cachedSettings = new SettingsView(this, _vm); _cachedSettingsProfile = _vm.Settings; _cachedSettingsKey = key;
+            var group = _cachedSettings?.CurrentGroup;
+            _cachedSettings?.Dispose(); _cachedSettings = new SettingsView(this, _vm);
+            _cachedSettings.OpenGroup(group); _cachedSettingsProfile = _vm.Settings; _cachedSettingsKey = key;
         }
         return _cachedSettings;
     }

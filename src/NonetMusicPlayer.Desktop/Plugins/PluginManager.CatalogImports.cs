@@ -104,10 +104,13 @@ public sealed partial class PluginManager
             var enrich = tracks;
             if (followed)
             {
-                // 同步只在所有分页通过验证后替换歌单，后台补全仅针对新曲目。
+                // 同步只在所有分页通过验证后替换歌单；手动同步也重试以往未补齐的封面。
                 var previous = job.Playlist.TrackIds.ToHashSet(StringComparer.Ordinal);
                 vm.ApplyFollowedCatalog(job.Playlist, tracks, name);
-                enrich = tracks.Where(track => !previous.Contains(track.Id)).ToArray();
+                var missingArtwork = automatic ? null : vm.State.Tracks
+                    .Where(track => track.ProviderId == plugin.Id && track.CoverPath is null)
+                    .Select(track => track.Id).ToHashSet(StringComparer.Ordinal);
+                enrich = tracks.Where(track => !previous.Contains(track.Id) || missingArtwork?.Contains(track.Id) == true).ToArray();
                 if (!automatic)
                 {
                     vm.StatusText = L10n.Format("Common.SourceUpdatedSongs", tracks.Count);

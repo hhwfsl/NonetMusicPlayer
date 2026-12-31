@@ -16,11 +16,29 @@ public sealed partial class MainViewModel
         var path = Settings.BackgroundImagePath;
         return string.IsNullOrWhiteSpace(path) ? Task.FromResult<string?>(null) : Task.Run(() => AppBackgroundService.ExtractAccent(path, token), token);
     }
-    private void ScheduleBackgroundAccent()
+    // 封面色仅用于当前播放，不把每首歌的颜色写回用户保存的固定色。
+    internal event EventHandler? CoverAccentChanged;
+    internal string? CoverAccent { get; private set; }
+    private TrackItem? _accentTrack;
+    private void ObserveCover(TrackItem? track)
     {
-        var path = Settings.BackgroundImagePath;
-        var key = Settings.AccentFromBackground && !string.IsNullOrWhiteSpace(path) ? path : null;
-        if (_backgroundAccentKey == key && (ReferenceEquals(_backgroundAccentSettings, Settings) || BackgroundAccentUpdate.IsCompleted)) return;
+        if (_accentTrack != null) _accentTrack.PropertyChanged -= CoverChanged;
+        _accentTrack = track;
+        if (track != null) track.PropertyChanged += CoverChanged;
+        if (Settings.AccentFromCover) ScheduleBackgroundAccent();
+    }
+    private void CoverChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(TrackItem.Artwork) && Settings.AccentFromCover)
+            ScheduleBackgroundAccent(true);
+    }
+    private void ScheduleBackgroundAccent(bool force = false)
+    {
+        var cover = Settings.AccentFromCover;
+        var path = cover ? CurrentTrack?.CoverPath : Settings.BackgroundImagePath;
+        var key = cover ? "cover:" + path : Settings.AccentFromBackground && !string.IsNullOrWhiteSpace(path) ? path : null;
+        if (!force && _backgroundAccentKey == key && ReferenceEquals(_backgroundAccentSettings, Settings)) return;
+        if (!cover) CoverAccent = null;
         _backgroundAccentKey = key; _backgroundAccentSettings = Settings;
         _backgroundAccentCancellation?.Cancel(); _backgroundAccentCancellation?.Dispose(); _backgroundAccentCancellation = null;
         if (key is null) { BackgroundAccentUpdate = Task.CompletedTask; return; }
@@ -31,10 +49,29 @@ public sealed partial class MainViewModel
         {
             try
             {
-                var color = await ExtractBackgroundAccentAsync(tokenSource.Token);
+                var token = tokenSource.Token;
+                string? color = null;
+                if (cover)
+                {
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(path))
+                            color = await Task.Run(() => AppBackgroundService.ExtractAccent(path, token, artwork: true), token);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    { AppLog.Warning("Appearance", "封面取色失败，使用已保存的主题色", error); }
+                }
+                else color = await ExtractBackgroundAccentAsync(token);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (_disposed || tokenSource.IsCancellationRequested || !ReferenceEquals(Settings, settings) || !settings.AccentFromBackground || settings.BackgroundImagePath != key) return;
+                    if (_disposed || tokenSource.IsCancellationRequested || !ReferenceEquals(Settings, settings)) return;
+                    if (cover)
+                    {
+                        if (!settings.AccentFromCover || CurrentTrack?.CoverPath != path || CoverAccent == color) return;
+                        CoverAccent = color; CoverAccentChanged?.Invoke(this, EventArgs.Empty);
+                        return;
+                    }
+                    if (!settings.AccentFromBackground || settings.BackgroundImagePath != key) return;
                     if (color is null) return;
                     settings.Accent = color; Save(); SettingsChanged?.Invoke(this, EventArgs.Empty); CompleteOperation("settings.background-accent");
                 });

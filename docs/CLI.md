@@ -1,6 +1,12 @@
 # 命令行播放器
 
-NonetMusicPlayerCli 0.4.0-beta.36 是无图形框架依赖的播放器。发布程序名为 `nonet`，使用独立数据目录和音频会话。支持队列、平台搜索、歌词管理、小时统计、互听歌单封面与插件歌曲转发，并提供在线远端曲库投影、只读来源与丰富歌曲信息，详见 [功能对照](CLI_DESKTOP_PARITY.md)。
+NonetMusicPlayerCli 0.4.1-beta 是无图形框架依赖的播放器。发布程序名为 `nonet`，使用独立数据目录和音频会话。支持定时关闭、无缝播放、队列、全局搜索、歌词管理、小时统计、互听歌单封面与插件歌曲转发，并提供在线远端曲库投影、只读来源与丰富歌曲信息，详见 [功能对照](CLI_DESKTOP_PARITY.md)。
+
+## 定时关闭与连续播放
+
+在同一 CLI 会话中输入 `sleep start 30`，半小时后自动退出。也可以用 `sleep start 2 hours` 按整小时重新计时。支持 1 分钟到 7 天。`sleep status` 查看剩余时间，`sleep cancel` 取消。外部终端批量启动时加 `--stay` 保持会话，普通一次性命令执行完就会退出。
+
+`player gapless` 查询无缝播放开关，`player gapless off` 关闭，`player gapless on` 开启。默认开启并记住选择。当前歌曲临近结束时预读实际队列的下一首。预读未完成或格式不兼容时会正常切歌。`player pause` 和 `player resume` 会短暂淡出和淡入。
 
 ## 启动与 PATH
 
@@ -12,6 +18,8 @@ NonetMusicPlayerCli 0.4.0-beta.36 是无图形框架依赖的播放器。发布�
 .\nonet.exe player status
 .\nonet.exe --stay player play "D:\Music\song.flac"
 .\nonet.exe --json playlist list
+.\nonet.exe --json music query global "关键词"
+.\nonet.exe --stay --command "player resume" --command "sleep start 30"
 ```
 
 CMD 在程序目录输入 `nonet`；PowerShell 使用 `.\nonet.exe`。将发布目录加入用户 PATH 后，两者都可以从任意目录直接输入 `nonet`。Linux/macOS 使用 `./nonet`，或将目录加入 PATH 后使用 `nonet`；从 Windows 复制后可能需 `chmod +x nonet`。程序不自动修改系统 PATH。
@@ -22,7 +30,7 @@ CMD 在程序目录输入 `nonet`；PowerShell 使用 `.\nonet.exe`。将发布�
 
 ## 交互
 
-默认启动字符 TUI，栏目依次是音乐、歌单、最近、统计、插件、**终端**、帮助、**设置**、播放队列、平台搜索、设备互听。Tab / Shift+Tab 切换，不使用 F1–F7。命令仅在终端栏目 `nonet $ ` 提示符中输入；↑↓ 直接回顾命令历史，PgUp/PgDn 回看日志，Ctrl+L 清屏。
+默认启动字符 TUI，栏目依次是音乐、歌单、最近、统计、插件、**终端**、帮助、**设置**、播放队列、搜索、设备互听。Tab / Shift+Tab 切换，不使用 F1–F7。命令仅在终端栏目 `nonet $ ` 提示符中输入；↑↓ 直接回顾命令历史，PgUp/PgDn 回看日志，Ctrl+L 清屏。
 
 所有 CLI 支持的操作均可用键盘完成：Ctrl+K 打开完整操作菜单，↑↓ 选择操作，Enter 打开参数表单；Tab / ↑↓ 移动字段，←→ 选择已有值，自由输入名称、文件路径、数字等，Enter 下一项或执行，Ctrl+Enter 直接提交，Esc 取消。多值参数可 Ctrl+N 追加。危险操作的确认默认取消，只有按 Y 才执行。
 
@@ -36,7 +44,7 @@ CMD 在程序目录输入 `nonet`；PowerShell 使用 `.\nonet.exe`。将发布�
 | 设置 | Enter 编辑；设备/语言/日志/模式可选择；R 默认；B 备份；O 恢复 |
 | 统计 | Enter 选择日期和日/月/年，再查看结果 |
 | 播放队列 | Enter 手动选歌；Ctrl+↑↓ 连续调整实际顺序，不改变当前音轨和进度 |
-| 平台搜索 | S 选择来源和关键词；L 下一页；Enter 播放；A 加入歌单 |
+| 搜索 | S 默认全局，可切换到本地或指定音源。L 翻页，Enter 浏览歌单、艺术家或播放歌曲，A 加入歌单 |
 | 设备互听 | S 开关共享；C 连接邀请；R 当前请求；Enter 查看远端歌单；Delete 断开；Ctrl+K 可批准/拒绝及播放远端歌单 |
 | 终端 | Enter 执行；↑↓ 历史；←→/Home/End/Backspace/Delete 编辑；PgUp/PgDn 日志；Ctrl+L 清屏 |
 | 结果 | ↑↓/PgUp/PgDn 回看；Enter/Esc 返回 |
@@ -81,7 +89,7 @@ JSON 模式仅输出命令结果，字段为 `operation`、`success`、`message`
 
 CLI 可用于纯命令行登录、SSH，不依赖 Avalonia、X11、Wayland 或桌面窗口。非播放事务不初始化音频设备。实际发声需要本机音频设备/服务；SSH 不会自动传输声音。Linux 可能需要发行版提供 FFmpeg 原生依赖。Windows 最低 Windows 10 22H2；当前包均为 x64，macOS/Linux 尚需实机验证。
 
-音源插件使用相同 .impp 包验证、配置、进程握手和流媒体 Contract，支持 v1 音源与 v2 media-source 扩展。`music sources` 列来源，`music query <id> "关键词"` 开始搜索，`music more` 追加下一页；结果使用稳定 ID 加入歌单。插件配置由共享账户加密存储保存，更新不把凭据写入索引。可信托管插件需先阅读“致命错误可能使宿主退出”的提示，再通过 `plugins trust <id>` 和启用确认。UI、桌宠和主题插件不能在 CLI 启用。远程仅支持公开 GitHub Release 的 HTTPS .impp 附件，程序不执行系统 Shell。
+音源插件使用相同 .impp 包验证、配置、进程握手和流媒体 Contract，支持 v1 音源与 v2 media-source 扩展。`music sources` 列来源，`music query global "关键词"` 搜索曲目、歌单、艺术家和所有已启用的音源，`music query <id> "关键词"` 限定来源，`music more` 追加下一页；结果使用稳定 ID 加入歌单。插件配置由共享账户加密存储保存，更新不把凭据写入索引。可信托管插件需先阅读“致命错误可能使宿主退出”的提示，再通过 `plugins trust <id>` 和启用确认。UI、桌宠和主题插件不能在 CLI 启用。远程仅支持公开 GitHub Release 的 HTTPS .impp 附件，程序不执行系统 Shell。
 
 平台歌单可以通过 `playlist follow <音源ID> <原歌单ID> -y` 订阅，也可调用支持的音源导入动作 `plugins invoke <插件ID> import '{"playlist":"<链接或ID>"}' -y`。`playlist list` 列出 CLI 中的订阅 ID，运行期间定时同步。歌单列表按 R 或执行 `playlist sync <订阅ID>` 立即同步。取消订阅用 `playlist unfollow <订阅ID>`，需要确认。同步校验完整分页，跳过平台明确标记为不可用的条目，失败时保留上次的曲目和顺序。对平台歌曲执行 `music share <歌曲ID>`，或按 H 显示公开分享链接。
 

@@ -1,4 +1,6 @@
-# 通用扩展层 v2 / SDK 4.14
+# 通用扩展层 v2 / SDK 4.16
+
+Nonet 0.4.1-beta 通过既有 `catalog` 和 `commands` 服务开放定时关闭、无缝播放、全局搜索和桌面设置导航。请按[宿主命令发现](UNIVERSAL_EXTENSIONS.md#宿主命令发现)检测实际命令和参数，无需提高 Contract 版本。
 
 桌面 beta.49 与 CLI beta.33 宿主可在已配对设备请求音频时调用已启用音源的既有 `playback.resolve`，复用带令牌的 loopback HTTP/Range 流并在提供端中转；手机不获取插件地址或账户配置。已有 Contract v1/v2 音源无需新增 RPC、修改 id 或重新打包；网络歌单资产字段属于互听协议可选扩展，SDK 保持 4.16。接收端完整封面/描述与只读功能请使用 Android beta.12 或相应新桌面/CLI，见宿主 `docs/LAN_LIBRARY.md`。
 

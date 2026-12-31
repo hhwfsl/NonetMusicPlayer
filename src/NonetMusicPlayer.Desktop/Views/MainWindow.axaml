@@ -115,18 +115,12 @@
                                     <!-- 为覆盖式滚动条及触摸热区留出独立空间，避免导航高亮延伸到滚动条下方。 -->
                                     <ScrollViewer x:Name="SidebarScrollViewer" Grid.Row="0" Padding="0,0,20,0" HorizontalScrollBarVisibility="Disabled">
                                         <StackPanel x:Name="SidebarScrollContent" Spacing="4">
-                                            <Button
-                                                x:Name="MyMusicHeading"
-                                                Classes="section-heading"
-                                                Click="ToggleMyMusic_Click">
-                                                <Grid ColumnDefinitions="*,Auto">
-                                                    <TextBlock Classes="eyebrow" Text="{ui:Loc Key='Library.MyMusic'}" />
-                                                    <ui:VectorIcon
-                                                        x:Name="MyMusicChevron"
-                                                        Grid.Column="1"
-                                                        Kind="ChevronUp" Width="22" Height="22" />
-                                                </Grid>
-                                            </Button>
+                                            <Grid x:Name="MyMusicHeading" Margin="12,4,4,4" ColumnDefinitions="*,Auto">
+                                                <TextBlock VerticalAlignment="Center" Classes="eyebrow" Text="{ui:Loc Key='Library.MyMusic'}" />
+                                                <Button x:Name="MyMusicCollapseButton" Grid.Column="1" Classes="transport" Click="ToggleMyMusic_Click">
+                                                    <ui:VectorIcon x:Name="MyMusicChevron" Kind="ChevronUp" Width="22" Height="22" />
+                                                </Button>
+                                            </Grid>
                                             <StackPanel x:Name="MyMusicNavigation" Spacing="4">
                                                 <Button
                                                     Classes="nav"
@@ -202,15 +196,12 @@
                                                     Height="0"
                                                     Margin="10,14,10,4"
                                                     Background="{DynamicResource DividerBrush}" />
-                                                <Button Classes="section-heading" Click="TogglePlugins_Click">
-                                                    <Grid ColumnDefinitions="*,Auto">
-                                                        <TextBlock Classes="eyebrow" Text="{ui:Loc Key='Plugins.Plugins'}" />
-                                                        <ui:VectorIcon
-                                                            x:Name="PluginsChevron"
-                                                            Grid.Column="1"
-                                                            Kind="ChevronUp" Width="22" Height="22" />
-                                                    </Grid>
-                                                </Button>
+                                                <Grid x:Name="PluginsHeading" Margin="12,4,4,4" ColumnDefinitions="*,Auto">
+                                                    <TextBlock VerticalAlignment="Center" Classes="eyebrow" Text="{ui:Loc Key='Plugins.Plugins'}" />
+                                                    <Button x:Name="PluginsCollapseButton" Grid.Column="1" Classes="transport" Click="TogglePlugins_Click">
+                                                        <ui:VectorIcon x:Name="PluginsChevron" Kind="ChevronUp" Width="22" Height="22" />
+                                                    </Button>
+                                                </Grid>
                                                 <StackPanel x:Name="PluginNavigation" Spacing="3" />
                                             </StackPanel>
                                         </StackPanel>
@@ -469,6 +460,8 @@
                                         x:Name="LibraryPage"
                                         Grid.Row="1"
                                         RowDefinitions="Auto,36,*">
+                                        <Grid x:Name="GlobalSearchMatches" ColumnDefinitions="*,*" ColumnSpacing="10"
+                                              Grid.Row="0" Margin="0,0,0,8" IsVisible="False" />
                                         <Grid
                                             x:Name="TrackHeader"
                                             Grid.Row="1"
@@ -584,7 +577,7 @@
                                                             <Grid Grid.Column="3" ColumnDefinitions="*,Auto" Margin="0,0,12,0" VerticalAlignment="Center">
                                                                 <TextBlock Classes="track-title" FontWeight="Medium" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" VerticalAlignment="Center" />
                                                                 <Border Grid.Column="1" IsVisible="{Binding IsCloud}" CornerRadius="4" Padding="5,2" Margin="8,0,0,0" Background="{DynamicResource SurfaceRaisedBrush}">
-                                                                    <TextBlock Text="{Binding SourceText}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                    <TextBlock Text="{Binding SourceText}" MaxWidth="88" TextTrimming="CharacterEllipsis" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                                 </Border>
                                                             </Grid>
                                                             <TextBlock

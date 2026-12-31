@@ -37,9 +37,9 @@ public sealed partial class MainWindow
                     var list = vm.Playlists.FirstOrDefault(p => p.Id == Arg(0)) ?? throw new InvalidDataException(L10n.T("Commands.PlaylistNotFound"));
                     return Tracks(vm.SourceTracks("playlist:" + list.Id));
                 case "playlist.from-folders": return new JsonArray((await vm.CreatePlaylistsFromFoldersAsync(command.Arguments)).Select(p => (JsonNode)new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["count"] = p.TrackIds.Count }).ToArray());
-                case "music.sources": return new JsonArray(new[] { new JsonObject { ["id"] = "local", ["name"] = L10n.T("Library.MusicLibrary") } }.Concat(vm.Plugins.MusicSearchSources.Select(p => new JsonObject { ["id"] = p.Id, ["name"] = p.MusicSearch!.Label })).Cast<JsonNode>().ToArray());
+                case "music.sources": return new JsonArray(new[] { new JsonObject { ["id"] = "global", ["name"] = L10n.T("Desktop.Global") }, new JsonObject { ["id"] = "local", ["name"] = L10n.T("Library.MusicLibrary") } }.Concat(vm.Plugins.MusicSearchSources.Select(p => new JsonObject { ["id"] = p.Id, ["name"] = p.MusicSearch!.Label })).Cast<JsonNode>().ToArray());
                 case "music.query":
-                    if (Arg(0) != "local" && !vm.Plugins.MusicSearchSources.Any(p => p.Id == Arg(0))) throw new InvalidDataException("Music search source unavailable.");
+                    if (Arg(0) is not ("local" or "global") && !vm.Plugins.MusicSearchSources.Any(p => p.Id == Arg(0))) throw new InvalidDataException("Music search source unavailable.");
                     await vm.SearchMusicAsync(Arg(0) == "local" ? "" : Arg(0), Arg(1)); return SearchResults();
                 case "music.more": await vm.LoadMoreMusicResultsAsync(); return SearchResults();
                 case "music.results": return SearchResults();
@@ -83,7 +83,16 @@ public sealed partial class MainWindow
                     await vm.PlayTrackAsync(selected, remoteTracks); return Tracks(vm.PlaybackQueue);
                 default: throw new InvalidOperationException("Command is not implemented by the desktop host.");
             }
-            JsonObject SearchResults() => new() { ["source"] = vm.Page == "cloud-search" ? vm.LastMusicSearchSource : "local", ["query"] = vm.Page == "cloud-search" ? vm.LastMusicSearchQuery : vm.SearchText, ["hasMore"] = vm.Page == "cloud-search" && vm.HasMoreMusicResults, ["items"] = Tracks(vm.VisibleTracks) };
+            JsonObject SearchResults()
+            {
+                var data = new JsonObject { ["source"] = vm.Page == "cloud-search" ? vm.LastMusicSearchSource : "local", ["query"] = vm.Page == "cloud-search" ? vm.LastMusicSearchQuery : vm.SearchText, ["hasMore"] = vm.Page == "cloud-search" && vm.HasMoreMusicResults, ["items"] = Tracks(vm.VisibleTracks) };
+                if (vm.Page == "cloud-search" && vm.LastMusicSearchSource == "global")
+                {
+                    data["playlists"] = new JsonArray(vm.MatchingPlaylists.Select(p => (JsonNode)new JsonObject { ["page"] = p.Page, ["name"] = p.Name }).ToArray());
+                    data["artists"] = new JsonArray(vm.MatchingArtists.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
+                }
+                return data;
+            }
             JsonArray TracksLyrics() => new(vm.LyricLines.Select(l => (JsonNode)new JsonObject { ["seconds"] = l.Seconds, ["text"] = l.Text }).ToArray());
         }
     }

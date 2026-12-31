@@ -1,6 +1,8 @@
-param([string]$Directory, [string]$Version = '0.4.0-beta.1', [ValidateSet('win-x64','win-x86','win-arm64','osx-x64','linux-x64','linux-arm64')][string[]]$Rids = @('win-x64','win-x86','win-arm64','osx-x64','linux-x64','linux-arm64'))
+param([string]$Directory, [string]$Version, [ValidateSet('win-x64','win-x86','win-arm64','osx-x64','linux-x64','linux-arm64')][string[]]$Rids = @('win-x64','win-x86','win-arm64','osx-x64','linux-x64','linux-arm64'))
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
+# 默认读取项目版本，免去每次发版单独修改脚本。
+if (-not $Version) { $Version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $taskRoot 'src/NonetMusicPlayer.Desktop/NonetMusicPlayer.Desktop.csproj'))).Project.PropertyGroup.Version }
 if (-not $Directory) { $Directory = Join-Path $taskRoot 'publish/desktop/archives' }
 Add-Type -AssemblyName System.IO.Compression
 foreach ($taskRid in $Rids) {

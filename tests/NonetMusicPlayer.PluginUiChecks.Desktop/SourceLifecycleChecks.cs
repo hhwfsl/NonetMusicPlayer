@@ -59,7 +59,7 @@ internal static class SourceLifecycleChecks
             scroll.Offset = new(0, 400); Pump(); var offset = scroll.Offset;
             var resultText = page.GetVisualDescendants().OfType<SelectableTextBlock>().Single(); resultText.BringIntoView(); Pump();
             Require(scroll.Offset == offset, "Selecting readonly results cannot jump to top");
-            var job = vm.Plugins.BeginCatalogImport(plugin, "background", "Background import");
+            var job = vm.Plugins.BeginCatalogImport(plugin, "background", "Background import", follow: true);
             Until(() => File.Exists(Path.Combine(data, "metadata-started")));
             Require(job.Playlist.TrackIds.Count == 1 && job.ImportedCount == 1 && !job.Completion.IsCompleted, "All references imported before slow metadata completes");
             var imported = vm.State.Tracks.Single(t => t.ProviderTrackId == "remote-bg");
@@ -68,6 +68,14 @@ internal static class SourceLifecycleChecks
             Require(!resultText.IsVisible && !job.Completion.IsCompleted, "Result dismissal independent of busy import RPC");
             File.WriteAllText(Path.Combine(data, "allow-metadata"), "continue"); Wait(job.Completion);
             Require(imported.Title == "Background enriched" && imported.DurationSeconds == 210 && imported.HasArtwork, "Background metadata updates existing row");
+
+            // 模拟旧版曾导入该曲目，但没有保存封面。歌单成员未改变也应补齐。
+            var generatedCover = imported.CoverPath!;
+            imported.CoverPath = null;
+            File.Delete(generatedCover);
+            Wait(vm.Plugins.RefreshFollowedPlaylistAsync(job.Playlist));
+            Require(job.Playlist.TrackIds.SequenceEqual([imported.Id]) && imported.HasArtwork && File.Exists(imported.CoverPath),
+                "Manual sync restores missing artwork on an existing source track without reimporting its playlist");
             preview.Close(); Pump();
         }
         vm.Navigate("plugins"); Pump(); var center = window.GetVisualDescendants().OfType<PluginsView>().Single();

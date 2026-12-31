@@ -8,6 +8,7 @@ public sealed partial class MainViewModel
     public event EventHandler? PlaybackQueueChanged;
     private void NotifyPlaybackQueueChanged()
     {
+        CancelGapless();
         OnPropertyChanged(nameof(PlaybackQueue));
         PlaybackQueueChanged?.Invoke(this, EventArgs.Empty);
     }

@@ -13,8 +13,15 @@ namespace NonetMusicPlayer.Core.Runtime;
 public sealed partial class HeadlessPlayerSession
 {
     private readonly List<StoredMusicTrack> _musicResults = [];
-    private readonly HashSet<string> _searchCursors = [];
-    private string _searchSource = "", _searchQuery = "", _searchCursor = "";
+    private readonly Dictionary<string, string> _nextSearchPages = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Source, string Cursor)> _searchCursors = [];
+    private readonly List<string> _failedSearchSources = [];
+    private int _localResultCount;
+    // 远端设备离线时同步移除它独有的艺术家，保留同名本地艺术家。
+    private IEnumerable<string> SearchArtists() => _musicResults.Take(_localResultCount)
+        .Where(t => !IsLanTrack(t) || _lanTracks.ContainsKey(t.Id)).Select(t => t.Metadata.Artist)
+        .Where(MatchesSearch).Distinct(StringComparer.CurrentCultureIgnoreCase).Order();
+    private string _searchSource = "", _searchQuery = "";
     private readonly Stack<string> _undoLibrary = [];
     private static bool Undoable(string name) => name.StartsWith("playlist.", StringComparison.Ordinal) && name is not ("playlist.list" or "playlist.tracks" or "playlist.export" or "playlist.follow" or "playlist.sync" or "playlist.unfollow")
         || name is "music.remove" or "favorite.add" or "favorite.remove" or "history.remove" or "history.clear" or "album.cover" or "artist.cover";
@@ -61,9 +68,9 @@ public sealed partial class HeadlessPlayerSession
                 }
                 foreach (var item in prepared) { State.Playlists.Add(item.Playlist); AddToPlaylist(item.Playlist, item.Tracks); created.Add(new JsonObject { ["id"] = item.Playlist.Id, ["name"] = item.Playlist.Name, ["count"] = item.Tracks.Count }); }
                 return (created, true);
-            case "music.sources": return (new JsonArray(new[] { new JsonObject { ["id"] = "local", ["name"] = "Local" } }.Concat(Plugins.MusicSearchSources.Select(p => new JsonObject { ["id"] = p.Id, ["name"] = p.MusicSearch!.Label })).Cast<JsonNode>().ToArray()), false);
+            case "music.sources": return (new JsonArray(new[] { new JsonObject { ["id"] = "global", ["name"] = LocalizationCatalog.Get("Desktop.Global") }, new JsonObject { ["id"] = "local", ["name"] = LocalizationCatalog.Get("Library.MusicLibrary") } }.Concat(Plugins.MusicSearchSources.Select(p => new JsonObject { ["id"] = p.Id, ["name"] = p.MusicSearch!.Label })).Cast<JsonNode>().ToArray()), false);
             case "music.query": await QueryMusicAsync(Arg(0), Arg(1), false, token); return (MusicResultsJson(), false);
-            case "music.more": if (_searchCursor.Length > 0) await QueryMusicAsync(_searchSource, _searchQuery, true, token); return (MusicResultsJson(), false);
+            case "music.more": if (_nextSearchPages.Count > 0) await QueryMusicAsync(_searchSource, _searchQuery, true, token); return (MusicResultsJson(), false);
             case "music.results": return (MusicResultsJson(), false);
             case "music.share":
                 var share = FindTrack(Arg(0));
@@ -116,18 +123,63 @@ public sealed partial class HeadlessPlayerSession
     private async Task QueryMusicAsync(string source, string query, bool more, CancellationToken token)
     {
         query = query.Trim(); if (query.Length is 0 or > 300) throw new InvalidDataException("Search query must contain 1–300 characters.");
-        if (!more) { _musicResults.Clear(); _searchCursors.Clear(); _searchCursor = ""; _searchSource = source; _searchQuery = query; }
-        if (source is "" or "local") { _musicResults.AddRange(VisibleLibraryTracks().Where(t => (t.Metadata.Title + " " + t.Metadata.Artist + " " + t.Metadata.Album).Contains(query, StringComparison.CurrentCultureIgnoreCase))); return; }
-        var page = await Plugins.SearchMusicAsync(source, query, _searchCursor, token); _searchCursors.Add(_searchCursor);
-        var known = _musicResults.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var track in page.Tracks)
+        var global = source == "global";
+        if (!more)
         {
-            var id = source + ":" + track.Id; if (!known.Add(id)) continue;
-            _musicResults.Add(StoreSourceTrack(source, track));
+            _musicResults.Clear(); _searchCursors.Clear(); _nextSearchPages.Clear(); _failedSearchSources.Clear();
+            _searchSource = source; _searchQuery = query; _localResultCount = 0;
+            if (global || source is "" or "local")
+            {
+                _musicResults.AddRange(VisibleLibraryTracks().Where(t => MatchesSearch(t.Metadata.Title + " " + t.Metadata.Artist + " " + t.Metadata.Album)));
+                if (!global) return;
+                _localResultCount = _musicResults.Count;
+            }
         }
-        var next = page.NextCursor ?? ""; _searchCursor = page.Tracks.Count == 0 || _searchCursors.Contains(next) ? "" : next;
+        // 每个插件的游标只在本来源内有效。宿主在会话锁内按序访问插件，避免并发改写进程和配置缓存。
+        var sources = more ? _nextSearchPages.Keys.ToArray() : global ? Plugins.MusicSearchSources.Select(p => p.Id).ToArray() : [source];
+        var known = _musicResults.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in sources)
+        {
+            token.ThrowIfCancellationRequested();
+            var cursor = _nextSearchPages.GetValueOrDefault(id, "");
+            try
+            {
+                var page = await Plugins.SearchMusicAsync(id, query, cursor, token);
+                foreach (var track in page.Tracks)
+                    if (known.Add(id + ":" + track.Id)) _musicResults.Add(StoreSourceTrack(id, track));
+
+                _searchCursors.Add((id, cursor));
+                if (page.Tracks.Count > 0 && page.NextCursor is { Length: > 0 } next && !_searchCursors.Contains((id, next)))
+                    _nextSearchPages[id] = next;
+                else _nextSearchPages.Remove(id);
+            }
+            catch (Exception) when (global && !token.IsCancellationRequested)
+            {
+                // 局部失败只返回来源 ID，不把插件内部地址或凭据带到结果中。
+                _nextSearchPages.Remove(id);
+                _failedSearchSources.Add(id);
+            }
+        }
     }
-    private JsonObject MusicResultsJson() => new() { ["source"] = _searchSource, ["query"] = _searchQuery, ["hasMore"] = _searchCursor.Length > 0, ["items"] = TracksJson(_musicResults.Where(t => !IsLanTrack(t) || _lanTracks.ContainsKey(t.Id))) };
+    private bool MatchesSearch(string text) => text.Contains(_searchQuery, StringComparison.CurrentCultureIgnoreCase);
+
+    private IEnumerable<(string Id, string Name)> SearchPlaylists() => _searchSource != "global" ? [] :
+        State.Playlists.Select(p => (p.Id, Name: p.Id == "liked" ? LocalizationCatalog.Get("Playlists.LikedSongs") : p.Name))
+            .Concat(_lanPeers.Values.SelectMany(peer => peer.Catalog.Playlists.Select(p => (Id: RemotePlaylistId(peer, p), p.Name))))
+            .Where(p => MatchesSearch(p.Name));
+
+    private JsonObject MusicResultsJson()
+    {
+        var result = new JsonObject { ["source"] = _searchSource, ["query"] = _searchQuery, ["hasMore"] = _nextSearchPages.Count > 0,
+            ["items"] = TracksJson(_musicResults.Where(t => !IsLanTrack(t) || _lanTracks.ContainsKey(t.Id))) };
+        if (_searchSource == "global")
+        {
+            result["playlists"] = new JsonArray(SearchPlaylists().Select(p => (JsonNode)new JsonObject { ["id"] = p.Id, ["name"] = p.Name }).ToArray());
+            result["artists"] = Strings(SearchArtists());
+            result["failedSources"] = Strings(_failedSearchSources);
+        }
+        return result;
+    }
     /// <summary>搜索和目录采用同一身份与资源命名，加入歌单不会丢失封面或歌词。</summary>
     private StoredMusicTrack StoreSourceTrack(string provider, ProviderTrack track)
     {

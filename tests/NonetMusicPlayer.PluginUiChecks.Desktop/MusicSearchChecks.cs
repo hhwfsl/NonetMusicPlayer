@@ -45,7 +45,7 @@ internal static class MusicSearchChecks
             Wait(vm.Plugins.Extension(plugin).InvokeAsync("invalid-image",new()));Pump();Check(image.Source is null&&!vm.Plugins.Extension(plugin).IsDisposed,"Invalid image is harmless");
             imageWindow.Close();Pump();
         }
-        var selector=window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="MusicSearchSource");Check(selector.SelectedIndex==0&&selector.Items.Count==2,$"Local default and optional source: selected={selector.SelectedIndex}, items={selector.Items.Count}, enabled={plugin.Enabled}, sources={vm.Plugins.MusicSearchSources.Count}");
+        var selector=window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="MusicSearchSource");Check(selector.SelectedIndex==0&&selector.Items.Count==3,$"Global default, local and optional source: selected={selector.SelectedIndex}, items={selector.Items.Count}, enabled={plugin.Enabled}, sources={vm.Plugins.MusicSearchSources.Count}");
         Wait(vm.SearchMusicAsync(plugin.Id,"fixture"));Check(vm.Page=="cloud-search"&&vm.VisibleTracks.Count==1&&vm.State.Tracks.Count==0,"Search without automatic import");
         var cloud=vm.VisibleTracks.Single();Check(cloud.HasArtwork&&cloud.HasSearchCover&&File.Exists(cloud.CoverPath),"Search preview has a cover before playback");
         CheckShareLink(window, vm, cloud);
@@ -57,7 +57,7 @@ internal static class MusicSearchChecks
         CheckFollowedCatalog(vm, window, storage, plugin, cloud);
         Wait(vm.SearchMusicAsync("","Cloud fixture"));Check(vm.Page=="songs"&&vm.VisibleTracks.Count==1,"Local collection search uses imported references");
         vm.Navigate("library");Pump();using(var bitmap=new RenderTargetBitmap(new PixelSize(1200,800))) { bitmap.Render(window);bitmap.Save(Path.Combine(root,"music-search.png"),PngBitmapEncoderOptions.Default); }
-        vm.Navigate("plugins");vm.DisablePlugin(plugin);vm.Navigate("library");Pump();Check(window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="MusicSearchSource").Items.Count==1,"Disabled source removed");
+        vm.Navigate("plugins");vm.DisablePlugin(plugin);vm.Navigate("library");Pump();Check(window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="MusicSearchSource").Items.Count==2,"Disabled source removed");
         Check(vm.State.Tracks.Count==1&&playlist.TrackIds.Count==1,"Disabling preserves playlist references");
         RunHeaderQueries(root,fixture,vm,window);
         RunPaged(root,fixture,vm,window);
@@ -154,6 +154,10 @@ internal static class MusicSearchChecks
         var end = DateTime.UtcNow.AddSeconds(8);
         while (bar.IsVisible && DateTime.UtcNow < end) Pump();
         Check(!bar.IsVisible, "Warning auto-closes despite hovering");
+        vm.ReportError("Error timeout fixture", new InvalidDataException("fixture")); Pump();
+        end = DateTime.UtcNow.AddSeconds(8);
+        while (bar.IsVisible && DateTime.UtcNow < end) Pump();
+        Check(!bar.IsVisible, "Error also auto-closes beneath pointer");
         vm.ReportWarning("Warning manual fixture"); Pump();
         Check(bar.IsVisible, "Second warning starts visible");
         dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
@@ -203,6 +207,17 @@ internal static class MusicSearchChecks
         Check(vm.VisibleTracks.Count==1&&vm.VisibleTracks[0].Title=="header:latest"&&vm.LastMusicSearchSource==sources[0].Id,"Late old-provider response cannot replace latest header results");
         Submit(sources[0],"header:pages",false); var first=vm.VisibleTracks[0]; Wait(vm.LoadMoreMusicResultsAsync());
         Check(vm.VisibleTracks.Count==2&&ReferenceEquals(first,vm.VisibleTracks[0]),"Pagination continues appending within the current query");
+        // 同一个词同时匹配本地歌曲、歌单、艺术家与三个独立音源，游标可以相同。
+        var local = new TrackItem("local-h", "header:pages", "header:pages artist", "fixture", "h.wav", ".wav", 0);
+        var list = vm.CreatePlaylist("header:pages collection");
+        vm.AddToPlaylist(list, [local]);
+        Wait(vm.SearchMusicAsync(MainViewModel.GlobalSearch, "header:pages")); Pump();
+        Check(vm.MatchingPlaylists.Any(p => p.Page == "playlist:" + list.Id) && vm.MatchingArtists.Contains(local.Artist), "Global artist and playlist hits");
+        Check(vm.VisibleTracks.Count == 4 && vm.VisibleTracks[0].Id == local.Id && sources.All(s => vm.VisibleTracks.Any(t => t.ProviderId == s.Id)), "All enabled providers and one local hit");
+        Wait(vm.LoadMoreMusicResultsAsync());
+        Check(vm.VisibleTracks.Count == 7 && !vm.HasMoreMusicResults, "Provider-specific global page cursors");
+        window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "GlobalArtists").SelectedIndex = 0; Pump();
+        Check(vm.Page == "artist:" + local.Artist, "Artist hit navigates to the matching page");
         foreach(var source in sources) vm.DisablePlugin(source);
         Console.WriteLine("PASS upper-right search button/Enter, three enabled sources, repeated keyword replacement, filter reset, empty results, latest-response guard and pagination");
     }

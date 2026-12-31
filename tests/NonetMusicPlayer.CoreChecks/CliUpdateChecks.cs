@@ -12,6 +12,11 @@ internal static class CliUpdateChecks
 {
     public static async Task RunAsync(string root)
     {
+        // 新版只在数字版本后标注 beta，历史客户端也必须能识别升级方向。
+        Require(ReleaseUpdateService.CompareVersions("v0.4.1-beta", "0.4.0-beta.53") > 0
+            && ReleaseUpdateService.CompareVersions("0.4.1-beta", "0.4.0-beta.36") > 0
+            && ReleaseUpdateService.CompareVersions("0.4.2-beta", "0.4.1-beta") > 0
+            && ReleaseUpdateService.CompareVersions("0.4.1", "0.4.1-beta") > 0, "Release numbering migration");
         var output = Path.Combine(root, "cli-update-" + Guid.NewGuid().ToString("N"));
         var installation = Path.Combine(output, "installed");
         var data = Path.Combine(installation, "Data");

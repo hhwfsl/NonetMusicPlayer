@@ -7,12 +7,13 @@ namespace NonetMusicPlayer.Core.Commands;
 public static class UniversalPluginCommandPolicy
 {
     private static readonly string[] Additional = ["window.hide", "undo", "import.cancel", "selection.begin", "selection.end", "selection.all", "selection.clear", "selection.select", "selection.list", "help.open", "plugins.uninstall", "plugins.refresh",
+        "sleep.start", "sleep.status", "sleep.cancel", "player.gapless", "settings.open", "settings.back", "settings.accent",
         "player.stop", "player.locate", "queue.select", "queue.move", "queue.show", "queue.hide", "queue.toggle", "window.default-size", "layout.edit", "layout.reset",
         "music.sources", "music.query", "music.results", "music.more", "music.share", "playlist.tracks", "playlist.follow", "playlist.sync", "playlist.unfollow",
         "album.list", "album.tracks", "artist.list", "artist.tracks", "lyrics.show", "lyrics.reload", "lyrics.clear", "statistics.hours", "plugins.info",
         "network.status", "network.peers", "network.playlists", "network.tracks", "network.play", "updates.check", "updates.install",
         "lyrics.open", "lyrics.close", "lyrics.toggle", "music.details", "music.copy-link", "playlist.edit", "plugins.configure", "plugins.check-updates", "plugins.update", "data.info"];
-    private static readonly string[] Settings = ["fontFamily", "backgroundImageStretch", "accentFromBackground", "myMusicExpanded", "pluginsExpanded", "playlistsExpanded", "desktopLyricsVisible", "desktopLyricsLocked", "desktopLyricsWidth", "desktopLyricsHeight", "optimizeMemoryWhenMinimized", "sidebarWidth", "playerHeight", "navigationRight", "playerTop", "titleButtonsOnLeft", "lanApprovalWaitSeconds"];
+    private static readonly string[] Settings = ["fontFamily", "backgroundImageStretch", "accentFromBackground", "accentFromCover", "gaplessPlayback", "myMusicExpanded", "pluginsExpanded", "playlistsExpanded", "desktopLyricsVisible", "desktopLyricsLocked", "desktopLyricsWidth", "desktopLyricsHeight", "optimizeMemoryWhenMinimized", "sidebarWidth", "playerHeight", "navigationRight", "playerTop", "titleButtonsOnLeft", "lanApprovalWaitSeconds"];
     public static JsonObject CatalogFor(IReadOnlyCollection<string> permissions)
     {
         var catalog = JsonNode.Parse(PluginCommandPolicy.CatalogFor(permissions))!.AsObject();
@@ -50,6 +51,9 @@ public static class UniversalPluginCommandPolicy
     private static bool HasPermission(string operation, IReadOnlyCollection<string> permissions) => operation switch
     {
         "help.open" or "player.locate" => permissions.Contains("navigation") && (operation != "player.locate" || permissions.Contains("player-control")),
+        "sleep.start" or "sleep.cancel" or "sleep.status" => permissions.Contains("player-control"),
+        "player.gapless" or "settings.accent" => permissions.Contains("settings-write"),
+        "settings.open" or "settings.back" => permissions.Contains("navigation"),
         "lyrics.open" or "lyrics.close" or "lyrics.toggle" => permissions.Contains("navigation"),
         "undo" or "import.cancel" or "playlist.edit" => permissions.Contains("library-write"),
         "lyrics.reload" or "lyrics.clear" => permissions.Contains("lyrics-write"),
@@ -62,7 +66,7 @@ public static class UniversalPluginCommandPolicy
         _ when operation.StartsWith("network.", StringComparison.Ordinal) => permissions.Contains("music-read"),
         _ => permissions.Contains(PluginCommandPolicy.RequiredPermission(operation))
     };
-    public static bool RequiresConfirmation(string operation) => operation is not ("plugins.info" or "plugins.check-updates") && (operation == "playlist.sync"
+    public static bool RequiresConfirmation(string operation) => operation is not ("plugins.info" or "plugins.check-updates" or "settings.open" or "settings.back") && (operation is "playlist.sync" or "sleep.start" or "player.gapless"
         || PluginCommandPolicy.RequiresConfirmation(operation)
         || PlayerCommandRouter.Definitions.Any(definition => definition.Name == operation && definition.Destructive));
 }

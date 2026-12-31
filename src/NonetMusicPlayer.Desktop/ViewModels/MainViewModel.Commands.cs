@@ -45,7 +45,8 @@ public sealed partial class MainViewModel
         else if (IsPlaying != playing)
         {
             UpdateListeningStatistics();
-            if (playing) _audio.Play(); else _audio.Pause();
+            if (_audio is NativeAudioPlayer { ContinuousOutput: true } native) native.SetPlayingSmoothly(playing);
+            else if (playing) _audio.Play(); else _audio.Pause();
             IsPlaying = playing; ResetListeningAnchor(); Save(); RequestPlayingTrackLocation();
         }
         CompleteOperation(playing ? "player.resume" : "player.pause");

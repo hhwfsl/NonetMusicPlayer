@@ -18,6 +18,10 @@ internal static class AgentPolicyChecks
         Reject(() => AgentCommandPolicy.ValidateAndEncode(new("x", "navigate", ["plugin:attacker"])));
         var modern = UniversalPluginCommandPolicy.CatalogFor(ExtensionContract.Permissions)["commands"]!.AsArray();
         var supported = modern.Select(item => item!["operation"]!.GetValue<string>()).ToHashSet();
+        Check(new[] { "sleep.start", "sleep.cancel", "sleep.status", "player.gapless", "settings.open", "settings.back", "settings.accent" }.All(supported.Contains), "Feature commands visible to capable plugins");
+        Reject(() => UniversalPluginCommandPolicy.ValidateFor(new("x", "sleep.start", ["1"]), ["music-read"]));
+        Reject(() => UniversalPluginCommandPolicy.ValidateFor(new("x", "player.gapless", ["off"]), ["player-control"]));
+        Check(UniversalPluginCommandPolicy.RequiresConfirmation("sleep.start") && !UniversalPluginCommandPolicy.RequiresConfirmation("sleep.status"), "Agent cannot schedule an exit silently");
         Check(new[] { "queue.move", "music.share", "music.query", "playlist.follow", "playlist.sync", "statistics.hours", "network.play", "updates.check", "updates.install" }.All(supported.Contains), "Current command families are advertised to the agent");
         Check(new[] { "lyrics.open", "music.copy-link", "playlist.edit", "plugins.check-updates", "plugins.update" }.All(supported.Contains), "Desktop operations remain available through the direct plugin command catalog");
         Reject(() => UniversalPluginCommandPolicy.ValidateFor(new("x", "plugins.configure", ["another"]), ["plugins-control"]));

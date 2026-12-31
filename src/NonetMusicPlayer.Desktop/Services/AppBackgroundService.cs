@@ -45,9 +45,9 @@ public static class AppBackgroundService
     /// <summary>静态背景入口统一校验，避免动态 WebP/APNG 经裁剪弹窗绕过限制。</summary>
     public static void ValidateSource(string path) { using var input = OpenValidated(path, out _, out _); }
     /// <summary>最多分析 96×96 像素，不缓存原图；过滤透明像素，弱化大片纯白/纯黑对代表色的干扰。</summary>
-    public static string? ExtractAccent(string path, CancellationToken token = default)
+    public static string? ExtractAccent(string path, CancellationToken token = default, bool artwork = false)
     {
-        using var input = OpenValidated(path, out var width, out var height);
+        using var input = OpenValidated(path, out var width, out var height, artwork);
         using var thumbnail = width >= height ? Bitmap.DecodeToWidth(input, Math.Min(width, 96)) : Bitmap.DecodeToHeight(input, Math.Min(height, 96));
         using var readable = new WriteableBitmap(thumbnail.PixelSize, new Vector(96, 96), Avalonia.Platform.PixelFormat.Rgba8888, Avalonia.Platform.AlphaFormat.Unpremul);
         using var buffer = readable.Lock(); thumbnail.CopyPixels(buffer);
@@ -135,9 +135,11 @@ public static class AppBackgroundService
         if (removed > 0) AppLog.Info("Background", $"Cleaned {removed} unused managed background copies");
         return removed;
     }
-    private static FileStream OpenValidated(string path, out int width, out int height)
+    private static FileStream OpenValidated(string path, out int width, out int height, bool artwork = false)
     {
-        if (!MediaPatterns.Contains("*" + Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException(L10n.T("Background.StaticOnly"));
+        // 本地及远程曲目的封面缓存使用 .image，仍通过下方的内容、帧数和像素上限校验。
+        if (!(artwork && Path.GetExtension(path).Equals(".image", StringComparison.OrdinalIgnoreCase)) &&
+            !MediaPatterns.Contains("*" + Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException(L10n.T("Background.StaticOnly"));
         var file = new FileInfo(path);
         if (!file.Exists || file.Length <= 0 || file.Length > 20 * 1024 * 1024) throw new InvalidDataException(L10n.T("Settings.BackgroundImagesMustBeSmallerThanMB"));
         using var probe = File.OpenRead(path); using var codec = SKCodec.Create(probe);

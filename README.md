@@ -24,11 +24,13 @@
 
 | 产品 | 当前版本 | 发行说明 |
 | --- | --- | --- |
-| 桌面 | [0.4.0-beta.53](https://github.com/hhwfsl/NonetMusicPlayer/releases/tag/v0.4.0-beta.53) | Windows x64/x86/ARM64：ZIP + installer；Linux x64/ARM64、macOS x64：ZIP |
-| CLI | [0.4.0-beta.36](https://github.com/hhwfsl/NonetMusicPlayer/releases/tag/v0.4.0-beta.53) | Windows、Linux、macOS x64 |
+| 桌面 | [0.4.1-beta](https://github.com/hhwfsl/NonetMusicPlayer/releases/tag/v0.4.1-beta) | Windows x64/x86/ARM64：ZIP + installer；Linux x64/ARM64、macOS x64：ZIP |
+| CLI | [0.4.1-beta](https://github.com/hhwfsl/NonetMusicPlayer/releases/tag/v0.4.1-beta) | Windows、Linux、macOS x64 |
 | Android | [0.3.0-beta.12](https://github.com/hhwfsl/NonetMusicPlayer/releases/tag/android-v0.3.0-beta.12) | API 28+；通用 APK；沿用既有测试签名 |
 
 本仓库包含桌面、CLI、共享核心、Android、插件 SDK、打包器和测试。插件模板独立维护在 [NonetMusicPlayerPlugin](https://github.com/hhwfsl/NonetMusicPlayerPlugin)。
+
+桌面端的[使用手册](docs/UserManual.zh-CN.md)介绍如何全局搜索歌曲与歌单、设置定时关闭和无缝播放，以及让主题色跟随歌曲封面。桌面终端和独立 CLI 的定时关闭、无缝播放和全局搜索用法见[命令参考](docs/COMMANDS.md)。历次更新见[更新记录](CHANGELOG.md)。
 
 ## 🧰 技术栈
 
@@ -113,7 +115,7 @@ Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，裁剪后的 Rele
 在仓库根目录执行：
 
 ```text
-pwsh -File scripts/publish-desktop.ps1 -CleanOnly -SkipInstaller
+pwsh -File scripts/publish-desktop.ps1 -CleanOnly
 pwsh -File scripts/publish-cli.ps1 -CleanOnly
 ```
 
@@ -121,7 +123,7 @@ pwsh -File scripts/publish-cli.ps1 -CleanOnly
 
 ```powershell
 ./scripts/publish-desktop.ps1 -CleanOnly -Rids win-x86,win-arm64,linux-arm64
-./scripts/verify-clean-desktop.ps1 -Version 0.4.0-beta.36
+./scripts/verify-clean-desktop.ps1 -Rids win-x86,win-arm64,linux-arm64
 ```
 
 Windows 默认同步各架构安装器。`publish/desktop/windows_installer` 每个架构仅保留最新成功版本；纯净 ZIP 位于 `publish/desktop/archives`。`-CleanOnly` 不覆盖已有便携程序及用户数据。
@@ -131,12 +133,12 @@ Windows 默认同步各架构安装器。`publish/desktop/windows_installer` 每
 桌面更新资产的文件名固定为：
 
 ```text
-NonetMusicPlayer.Desktop-0.4.0-beta.36-win-x64.zip
-NonetMusicPlayer.Desktop-0.4.0-beta.36-win-x86.zip
-NonetMusicPlayer.Desktop-0.4.0-beta.36-win-arm64.zip
-NonetMusicPlayer.Desktop-0.4.0-beta.36-osx-x64.zip
-NonetMusicPlayer.Desktop-0.4.0-beta.36-linux-x64.zip
-NonetMusicPlayer.Desktop-0.4.0-beta.36-linux-arm64.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-win-x64.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-win-x86.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-win-arm64.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-osx-x64.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-linux-x64.zip
+NonetMusicPlayer.Desktop-0.4.1-beta-linux-arm64.zip
 ```
 
 macOS ZIP 从 `Contents/` 开始组织，解压到 `Nonet.app/` 内；Linux/macOS 的 ZIP 保存可执行权限。未进行代码签名或 macOS 公证。更新清单与校验规则见 [UPDATES.md](docs/UPDATES.md)。

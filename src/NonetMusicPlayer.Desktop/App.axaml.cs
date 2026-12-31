@@ -47,7 +47,7 @@ public sealed partial class App : Application
             };
             _mainViewModel = new MainViewModel(
                 new MusicLibraryScanner(),
-                new NativeAudioPlayer());
+                new NativeAudioPlayer { ContinuousOutput = true });
 
             var window = new MainWindow
             {

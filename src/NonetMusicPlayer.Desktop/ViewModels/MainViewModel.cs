@@ -173,11 +173,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         OnPropertyChanged(nameof(PositionText));
         if (!_updatingPosition && !_loadingAudio && _audioLoaded && CurrentTrack is not null)
-            try { UpdateListeningStatistics(); _audio.Position = TimeSpan.FromSeconds(value); _listeningJournal.Seek(_listeningClock.GetUtcNow(), value); ResetListeningAnchor(); } catch (Exception e) { ReportError(L10n.T("Playback.UnableToSeek"), e); }
+            try { if (value < PlaybackDuration - 8) CancelGapless(); UpdateListeningStatistics(); _audio.Position = TimeSpan.FromSeconds(value); _listeningJournal.Seek(_listeningClock.GetUtcNow(), value); ResetListeningAnchor(); } catch (Exception e) { ReportError(L10n.T("Playback.UnableToSeek"), e); }
     }
     partial void OnPlaybackDurationChanged(double value) => OnPropertyChanged(nameof(DurationText));
     partial void OnCurrentTrackChanged(TrackItem? value)
     {
+        ObserveCover(value);
         foreach (var name in new[] { nameof(CurrentTitle), nameof(CurrentArtist), nameof(CurrentArtwork), nameof(HasCurrentArtwork), nameof(CurrentFavoriteText), nameof(CurrentIsFavorite), nameof(HasCurrentTrack) }) OnPropertyChanged(name);
         ReloadLyrics();
         RefreshPlayingRows();
@@ -347,6 +348,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     [RelayCommand] private void PlayNext() => PlayRelative(1, false);
     [RelayCommand] private void StopPlayback()
     {
+        CancelGapless();
         Interlocked.Increment(ref _playRequest);
         _playCancellation?.Cancel(); _requestedTrack = null; _lanPlaybackResume = null;
         _failedPlaybackIds.Clear();
@@ -387,6 +389,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     }
     public async Task PlayRelativeAsync(int direction, bool automatic = false)
     {
+        AdvanceGapless();
         if (_lyricsPlaybackLease is not null)
         {
             if (automatic) { await SetPlayingAsync(false); return; }
@@ -422,6 +425,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         {
             // 即使界面显示的值未变化，也向音频后端提交跳转。
             UpdateListeningStatistics();
+            if (position < PlaybackDuration - 8) CancelGapless();
             if (_audioLoaded) _audio.Position = TimeSpan.FromSeconds(position);
             else _resumePending = true;
             _listeningJournal.Seek(_listeningClock.GetUtcNow(), position);
@@ -434,6 +438,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public void ApplySettings()
     {
         Settings.Validate();
+        if (!Settings.GaplessPlayback) CancelGapless();
         NormalizeRetiredBackground();
         if (_lyricsPlaybackLease is { } lease) Settings.PlayMode = lease.SavedMode;
         if (Settings.ValidationWarning is { } settingsWarning) ReportWarning(settingsWarning);
@@ -517,7 +522,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         EnsureNotMigratingData();
         if (CurrentTrack?.ProviderId == plugin.Id) StopPlayback(); Plugins.SetEnabled(plugin, false);
-        _playingList.RemoveAll(t => t.ProviderId == plugin.Id); ApplyFilter(); SettingsChanged?.Invoke(this, EventArgs.Empty); StatusText = L10n.T("Plugins.PluginDisabledAndItsProcessStopped");
+        _playingList.RemoveAll(t => t.ProviderId == plugin.Id); NotifyPlaybackQueueChanged(); ApplyFilter(); SettingsChanged?.Invoke(this, EventArgs.Empty); StatusText = L10n.T("Plugins.PluginDisabledAndItsProcessStopped");
     }
     public async Task ImportM3uAsync(string path, Playlist? destination = null)
     {
@@ -544,7 +549,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         {
             if (_disposed || _loadingAudio || _requestedTrack is not null || !_audioLoaded || request != Interlocked.Read(ref _playRequest)) return;
             if (e is AudioPlaybackEndedEventArgs ended && ended.PlaybackGeneration != 0 && ended.PlaybackGeneration != _audio.PlaybackGeneration) return;
-            try { if (_audio.IsPlaying) return; UpdateListeningStatistics(); _listeningJournal.End("completed", _listeningClock.GetUtcNow()); IsPlaying = false; _failedPlaybackIds.Clear(); PlayRelative(1, true); }
+            try { if (_audio.IsPlaying) return; AdvanceGapless(); UpdateListeningStatistics(); _listeningJournal.End("completed", _listeningClock.GetUtcNow()); IsPlaying = false; _failedPlaybackIds.Clear(); PlayRelative(1, true); }
             catch (Exception error) { ReportError(L10n.T("Playback.UnableToAdvanceToTheNextSong"), error); }
         });
     }
@@ -558,6 +563,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (e.PlaybackGeneration != 0 && e.PlaybackGeneration != _audio.PlaybackGeneration) return;
             try { if (_audio.IsPlaying) return; }
             catch (Exception error) { AppLog.Warning("Audio", "旧错误事件校验失败", error); }
+            AdvanceGapless();
             var canRecover = _audioLoaded;
             UpdateListeningStatistics();
             _audioLoaded = false; IsPlaying = false; _resumePending = CurrentTrack is not null;
@@ -571,10 +577,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (_loadingAudio || _disposed) return;
         try
         {
+            AdvanceGapless();
             UpdateListeningStatistics();
             _updatingPosition = true;
             if (_audioLoaded && !IsSeeking && _audio.Duration.TotalSeconds > 0) { PlaybackPosition = _audio.Position.TotalSeconds; PlaybackDuration = Math.Max(1, _audio.Duration.TotalSeconds); }
             IsPlaying = _audioLoaded && _audio.IsPlaying;
+            if (IsPlaying) PrepareGapless();
             if (IsPlaying && PlaybackPosition >= _recoveryStartPosition + 3) _failedPlaybackIds.Clear();
             if (DateTimeOffset.UtcNow - _lastSave > TimeSpan.FromSeconds(Storage.ListeningJournal.HasPending ? 5 : 15)) { Save(playbackOnly: true); _lastSave = DateTimeOffset.UtcNow; }
         }
@@ -630,8 +638,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         if (_disposed) return;
         // 先取消可能持有音频锁的网络载入，再读取统计时钟，避免退出等待旧音源超时。
+        CancelGapless();
         Interlocked.Increment(ref _playRequest); _playCancellation?.Cancel();
         _lyricsPlaybackLease?.Dispose(); UpdateListeningStatistics(); _listeningJournal.End("application-exit", _listeningClock.GetUtcNow()); _disposed = true; _lyricsSearchLifetime.Cancel(); _playCancellation?.Dispose(); _scanCancellation?.Cancel(); _timer.Stop(); Save();
+        CancelMusicSearch();
+        if (_accentTrack != null) _accentTrack.PropertyChanged -= CoverChanged;
         _backgroundAccentCancellation?.Cancel(); _backgroundAccentCancellation?.Dispose(); CloseLan();
         _audio.PlaybackStopped -= PlaybackEnded; _audio.PlaybackFailed -= PlaybackFailed;
         if (_audio is Core.Audio.IExtensionAudioHost extensible) extensible.ProcessorBypassed -= ExtensionAudioBypassed;

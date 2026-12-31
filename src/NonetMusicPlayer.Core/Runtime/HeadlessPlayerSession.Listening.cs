@@ -18,10 +18,10 @@ public sealed partial class HeadlessPlayerSession
         if (_listeningSession is not { } session) return;
         session.EndedAt = DateTimeOffset.UtcNow; session.EndReason = reason; _listeningSession = null;
     }
-    private void RecordListeningInterval(double seconds)
+    private void RecordListeningInterval(double seconds, double position)
     {
         if (_listeningSession is not { } session || Current is null || seconds <= 0) return;
-        var now = DateTimeOffset.UtcNow; var position = _audio.Position.TotalSeconds;
+        var now = DateTimeOffset.UtcNow;
         session.Seconds += seconds; session.LastObservedAt = now;
         var start = now.AddSeconds(-seconds); var from = Math.Max(0, position - seconds);
         // 连续播放合并为区间，避免每个时钟采样都扩张状态文件；暂停和跳转仍分段。

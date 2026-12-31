@@ -292,7 +292,7 @@ public sealed partial class MainViewModel
         var retained = State.Playlists.SelectMany(p => p.TrackIds).ToHashSet(StringComparer.Ordinal);
         var removed = State.RecentTemporaryTracks.Where(t => t.ProviderId == provider && !retained.Contains(t.Id)).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         State.RecentTemporaryTracks.RemoveAll(t => removed.Contains(t.Id)); State.History.RemoveAll(removed.Contains);
-        _playingList.RemoveAll(t => t.ProviderId == provider && !retained.Contains(t.Id));
+        _playingList.RemoveAll(t => t.ProviderId == provider && !retained.Contains(t.Id)); NotifyPlaybackQueueChanged();
         ApplyFilter(); Save(); LanChanged?.Invoke(this, EventArgs.Empty); ReportWarning(peer.Name + " · " + L10n.T("Lan.Disconnected")); CompleteOperation("network.disconnect");
         LanDisconnectNotice?.Invoke(peer.Name + " · " + L10n.T("Lan.Disconnected"));
     }

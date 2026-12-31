@@ -23,6 +23,11 @@ public sealed partial class HeadlessPlayerSession
     private async Task<CommandResult> ExecuteLockedAsync(PlayerCommand command, CancellationToken cancellationToken)
     {
             ObjectDisposedException.ThrowIf(_disposed, this); AccountListening();
+            // 只撤销可能过期的预读。状态查询、调音量以及淡入淡出都不重建解码器。
+            if (command.Name is "player.stop" or "player.seek" or "player.device" or "player.mode" or "queue.move"
+                or "music.remove" or "undo" or "data.restore" or "network.disconnect" or "settings.reset"
+                or "plugins.disable" or "plugins.reload" or "plugins.refresh" or "plugins.update" or "plugins.uninstall"
+                || command.Name == "plugins.config" && command.Arguments.Count > 1) CancelGapless();
             // 插件重启或配置变化后旧 loopback 地址可能已失效，不能沿用互听的短期解析缓存。
             if (command.Name is "plugins.enable" or "plugins.disable" or "plugins.uninstall" or "plugins.reload" or "plugins.refresh" or "plugins.update" || command.Name == "plugins.config" && command.Arguments.Count > 1) _lanPlaybackSources.Clear();
             if (command.Name is "player.play" or "player.pause" or "player.resume" or "player.stop" or "player.next" or "player.previous" or "player.seek" or "queue.play" or "queue.select" or "network.play") _lanResume = null;
@@ -32,6 +37,26 @@ public sealed partial class HeadlessPlayerSession
             switch (command.Name)
             {
                 case "status": data = new JsonObject { ["title"] = Current?.Metadata.Title, ["trackId"] = Current?.Id, ["playing"] = _loaded && _audio.IsPlaying, ["position"] = _loaded ? _audio.Position.TotalSeconds : State.LastPosition, ["duration"] = _loaded ? _audio.Duration.TotalSeconds : Current?.Metadata.DurationSeconds ?? 0, ["volume"] = State.Settings.Volume, ["source"] = State.LastPlaylistId, ["dataDirectory"] = DataDirectory }; save = false; break;
+                case "sleep.start":
+                case "sleep.cancel":
+                case "sleep.status":
+                    if (command.Name == "sleep.start")
+                    {
+                        _sleepDuration = PlaybackCommandOptions.SleepDuration(command);
+                        _sleepDeadline = DateTimeOffset.UtcNow + _sleepDuration;
+                        _sleepExit.CancelAfter(_sleepDuration);
+                    }
+                    else if (command.Name == "sleep.cancel")
+                    {
+                        _sleepExit.CancelAfter(Timeout.Infinite);
+                        _sleepDeadline = null;
+                    }
+                    data = PlaybackCommandOptions.SleepStatus(_sleepDeadline, _sleepDuration);
+                    save = false; break;
+                case "player.gapless":
+                    save = command.Arguments.Count != 0;
+                    if (save) State.Settings.GaplessPlayback = PlaybackCommandOptions.Gapless(command);
+                    data = JsonValue.Create(State.Settings.GaplessPlayback); break;
                 case "app.exit": case "terminal.exit": ExitRequested = true; break;
                 case "player.play":
                     if (command.Arguments.Count == 0) await ResumeAsync(cancellationToken);
@@ -46,7 +71,7 @@ public sealed partial class HeadlessPlayerSession
                         if (!_loaded || !_audio.IsPlaying) throw new InvalidOperationException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.PlaybackStartFailed"));
                     }
                     break;
-                case "player.pause": _audio.Pause(); _listeningAnchor = System.Diagnostics.Stopwatch.GetTimestamp(); break;
+                case "player.pause": SetPlayingSmoothly(false); _listeningAnchor = System.Diagnostics.Stopwatch.GetTimestamp(); break;
                 case "player.resume": await ResumeAsync(cancellationToken); break;
                 case "player.next": await RelativeAsync(1, false, cancellationToken); break;
                 case "player.previous": await RelativeAsync(-1, false, cancellationToken); break;
@@ -133,12 +158,13 @@ public sealed partial class HeadlessPlayerSession
                 default: (data, save) = await ExecuteAdvancedAsync(command, cancellationToken); break;
             }
             if (undoSnapshot is not null) { _undoLibrary.Push(undoSnapshot); if (_undoLibrary.Count > 100) { var keep = _undoLibrary.Take(100).Reverse().ToArray(); _undoLibrary.Clear(); foreach (var item in keep) _undoLibrary.Push(item); } }
+            if (!State.Settings.GaplessPlayback) CancelGapless();
             RecordPlaybackEvent(command.Name);
             if (save) Save(); return CommandResults.Completed(command.Name, data);
     }
     private async Task ResumeAsync(CancellationToken token)
     {
-        if (_loaded) { _audio.Play(); _listeningAnchor = System.Diagnostics.Stopwatch.GetTimestamp(); return; }
+        if (_loaded) { SetPlayingSmoothly(true); _listeningAnchor = System.Diagnostics.Stopwatch.GetTimestamp(); return; }
         if (Current is null) throw new InvalidOperationException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.SelectTrack"));
         _failed.Clear(); await StartAsync(Current, State.LastPosition, token, false);
         if (!_loaded || !_audio.IsPlaying) throw new InvalidOperationException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.PlaybackResumeFailed"));
@@ -146,7 +172,7 @@ public sealed partial class HeadlessPlayerSession
     private void ApplySettings(HeadlessPlayerSettings settings)
     {
         settings.Validate(); Directory.CreateDirectory(string.IsNullOrWhiteSpace(settings.LyricsFolder) ? Path.Combine(DataDirectory, "Lyrics") : Path.GetFullPath(settings.LyricsFolder));
-        if (_audio.DeviceName != settings.DeviceName) { _audio.Pause(); _audio.DeviceName = settings.DeviceName; }
+        if (_audio.DeviceName != settings.DeviceName) { CancelGapless(); _audio.Pause(); _audio.DeviceName = settings.DeviceName; }
         _audio.Volume = (float)(settings.Volume / 100); var mode = settings.PlayMode; settings.PlayMode = State.Settings.PlayMode; State.Settings = settings; ChangeMode(mode); LocalizationCatalog.SetLanguage(settings.Language); TrimHistory();
     }
     private void DisableProvider(string id)

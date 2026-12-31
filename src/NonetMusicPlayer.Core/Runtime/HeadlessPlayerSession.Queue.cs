@@ -23,6 +23,7 @@ public sealed partial class HeadlessPlayerSession
     private void ChangeMode(PlaybackMode mode)
     {
         if (mode == State.Settings.PlayMode) return;
+        CancelGapless();
         State.Settings.PlayMode = mode; State.ManualQueueOrder = false;
         if (mode == PlaybackMode.Shuffle && Current is { } current) SelectQueue(_queue, current, true);
         else

@@ -14,13 +14,11 @@ public sealed partial class MainWindow
     private readonly Queue<UserNotificationEventArgs> _notifications = new();
     private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int _notificationSeconds;
-    private bool _pauseNotificationOnHover;
     private void InitializeNotifications()
     {
         _notificationTimer.Tick += (_, _) =>
         {
-            // 警告和操作成功提示即使被鼠标覆盖也继续计时，关闭按钮依然可用。
-            if (_pauseNotificationOnHover && NotificationBar.IsPointerOver) return;
+            // 所有被动通知按时退出队列，悬停不阻塞后续提示。
             if (--_notificationSeconds <= 0) NextNotification();
         };
     }
@@ -42,8 +40,7 @@ public sealed partial class MainWindow
         NotificationIcon.Kind = IconKind.Info;
         var brush = new SolidColorBrush(Color.Parse(next.IsSuccess ? "#65BD8B" : next.IsWarning ? "#DCA647" : "#F0526C"));
         NotificationIcon.Brush = brush; NotificationBar.BorderBrush = brush;
-        _pauseNotificationOnHover = !next.IsWarning && !next.IsSuccess;
-        _notificationSeconds = next.IsSuccess ? 4 : next.IsWarning ? 6 : 20;
+        _notificationSeconds = next.IsSuccess ? 4 : 6;
         NotificationBar.IsVisible = true; _notificationTimer.Start();
         Avalonia.Automation.AutomationProperties.SetName(NotificationBar, next.Title + "。" + next.Message);
     }

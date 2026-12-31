@@ -199,10 +199,14 @@ public sealed partial class HeadlessPlayerSession
         if (_disposed) return; await _gate.WaitAsync();
         try
         {
-            if (_disposed || Current?.ProviderId != "lan:" + peer.DeviceId) return;
+            if (_disposed) return;
+            AdvanceGapless();
+            // 移除设备后不能切入此前已为该设备准备的音频。
+            if (disconnected) CancelGapless();
+            if (Current?.ProviderId != "lan:" + peer.DeviceId) return;
             if (disconnected || !peer.Reachable)
             {
-                if (_loaded && _audio.IsPlaying) { AccountListening(); var position = _audio.Position.TotalSeconds; _audio.Pause(); _loaded = false; State.LastPosition = position; _lanResume = disconnected ? null : (Current.Id, position); Save(); }
+                if (_loaded && _audio.IsPlaying) { AccountListening(); var position = _audio.Position.TotalSeconds; CancelGapless(); _audio.Pause(); _loaded = false; State.LastPosition = position; _lanResume = disconnected ? null : (Current.Id, position); Save(); }
             }
             else if (_lanResume is { } pending && pending.Id == Current.Id) { _lanResume = null; await StartAsync(Current, pending.Position, CancellationToken.None, false); }
         }

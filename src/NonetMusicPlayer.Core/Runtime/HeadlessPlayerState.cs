@@ -80,6 +80,7 @@ public sealed class StoredListeningEntry
 public sealed class HeadlessPlayerSettings
 {
     public double Volume { get; set; } = 80;
+    public bool GaplessPlayback { get; set; } = true;
     public string DeviceName { get; set; } = "Playback.SystemDefault";
     public PlaybackMode PlayMode { get; set; } = PlaybackMode.RepeatAll;
     public string Language { get; set; } = "zh-CN";

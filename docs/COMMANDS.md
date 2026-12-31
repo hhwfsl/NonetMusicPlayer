@@ -49,9 +49,10 @@ settings set lanApprovalWaitSeconds 30
 | --- | --- |
 | 无 | `help [category] [command]`、`clear`、`exit` |
 | `app` | `exit` |
-| `player` | `status`、`play [track-id或file]`、`pause`、`resume`、`stop`、`next`、`previous`、`seek <seconds>`、`volume <0-100>`、`mute`、`mode <repeat-all或repeat-one或shuffle>`、`devices`、`device <name>` |
+| `sleep` | `start <整数> [minutes或hours]`、`status`、`cancel` |
+| `player` | `status`、`play [track-id或file]`、`pause`、`resume`、`stop`、`next`、`previous`、`seek <seconds>`、`volume <0-100>`、`mute`、`mode <repeat-all或repeat-one或shuffle>`、`devices`、`device <name>`、`gapless [on或off]` |
 | `queue` | `list`、`play <playlist-id> [track-id]`、`select <track-id>`、`move <track-id> <1-based-position>` |
-| `music` | `list [query]`、`info <track-id>`、`remove <track-id...>`、`search <query>`、`sources`、`query <source-id或local> <query>`、`results`、`more`、`undo` |
+| `music` | `list [query]`、`info <track-id>`、`remove <track-id...>`、`search <query>`、`sources`、`query <global或local或source-id> <query>`、`results`、`more`、`undo` |
 | `playlist` | `list`、`create <name>`、`rename <id> <name>`、`describe <id> <description>`、`delete <id>`、`add <id> <file或folder或track-id...>`、`remove <id> <track-id...>`、`move <id> <track-id> <position>`、`reorder <id> <position>`、`cover <id> <file或default>` |
 | `favorite` | `add <track-id>`、`remove <track-id>` |
 | `history` | `list`、`remove <track-id...>`、`clear` |
@@ -63,6 +64,7 @@ settings set lanApprovalWaitSeconds 30
 | `plugins` 管理 | `info <id>`、`reload <id>`、`state <id>`、`invoke <id> <action> [json]`、`trust <id>`、`check-updates [id]`、`update <id>` |
 | `playlist` 新增 | `tracks <id>`、`from-folders <folder...>`、`import <m3u-file> [playlist-id]`、`export <m3u-file> [playlist-id]` |
 | 平台歌单 | `playlist follow <source-id> <catalog-id> [name]`、`playlist sync <playlist-id>`、`playlist unfollow <playlist-id>` |
+| 跨来源搜索 | `music sources`、`music query global <关键词>`、`music results`、`music more`。将 `global` 换成 `local` 或音源 ID 可限定范围。 |
 | 平台分享 | `music share <track-id>` |
 | 软件更新 | `updates check`、`updates install`（需确认，选择当前宿主对应的版本与平台） |
 | `album` / `artist` | `list`、`tracks <name>`、`cover <name> <file或auto或default>` |
@@ -73,12 +75,31 @@ settings set lanApprovalWaitSeconds 30
 
 `history remove` 只移除最近播放记录，不改变歌单。桌面歌曲浏览的 `music remove` 需要确认，会移除所有歌单引用及应用生成的数据，但不删除导入的源音乐或源歌词。专辑与艺术家只是分类，不提供删除歌曲功能。`plugins uninstall` 默认使用 `keep-files`，停用并解除安装记录，插件文件保留原位；`delete-files` 不可撤销地删除插件本体，仍需确认或 `-y`。
 
+### 定时关闭与播放
+
+- 在当前会话输入 `sleep start 30`，30 分钟后退出播放器。输入 `sleep start 2 hours` 可从现在起重新计时两小时。时长限整数分钟或小时，最短 1 分钟，最长 7 天。
+- `sleep status` 返回是否启用、设定分钟数、剩余秒数和 UTC 截止时间。`sleep cancel` 取消当前倒计时。桌面播放器栏的「更多 → 定时关闭」使用同一个计时器。
+- CLI 只控制当前进程。可在交互会话中设置，也可以用 `nonet --stay --command "player resume" --command "sleep start 30"` 恢复播放并等待倒计时结束。
+- `player gapless` 查看无缝播放状态，`player gapless on` 开启，`player gapless off` 关闭。也可用 `settings set gaplessPlayback true`。两端分别记住选择。预读未完成或音频格式不匹配时使用普通切歌。
+- `player pause` 和 `player resume` 自动使用短淡出和淡入。
+
+### 全局搜索
+
+`music query global "关键词"` 同时查找可见曲库、歌单、艺术家和已启用的搜索音源。返回的 `items` 可按 ID 播放或收藏。桌面端可用 `navigation open` 打开 `playlists` 中的 `page`，CLI 可用 `queue play` 播放结果中的歌单 ID。`artist tracks "艺术家名"` 列出对应作品。CLI 的 `failedSources` 列出本次未成功返回结果的音源。
+
+`music more` 追加各来源的下一页，`music results` 查看当前结果。旧命令 `music search` 仍筛选曲库。CLI 的翻页和结果查询需要在同一会话执行。
+
 ## 桌面命令
+
+`settings open` 打开设置目录并列出可用分组。`settings open playback` 直达播放与歌词，`settings back` 返回上一级。分组包括 `appearance`、`playback`、`general`、`network`、`terminal`、`data` 和 `about`，有可用插件设置时还会显示 `extensions`。
+
+`settings accent` 查看取色方式和当前颜色。使用 `settings accent cover` 跟随封面，`settings accent background` 跟随背景图，或 `settings accent manual "#A895FF"` 设置固定色。三种方式互斥。通用入口 `settings set accentFromCover true` 和 `settings set accentFromBackground true` 同样有效。
 
 | 分类 | 命令与参数 |
 | --- | --- |
 | `window` | `show`、`hide`、`minimize`、`maximize`、`restore`、`close`、`default-size` |
 | `navigation` | `open <page>` |
+| `settings` | `open [group]`、`back`、`accent [manual或cover或background] [#RRGGBB]` |
 | `documentation` | `open` |
 | `player` / `queue` | `player locate`、`queue show`、`queue hide`、`queue toggle` |
 | `layout` | `reset`、`edit <true或false>`、`export <json-file>`、`apply <json-file>` |

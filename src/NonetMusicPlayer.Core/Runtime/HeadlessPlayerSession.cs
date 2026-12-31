@@ -32,7 +32,13 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
     public string LyricsDirectory => string.IsNullOrWhiteSpace(State.Settings.LyricsFolder) ? Path.Combine(DataDirectory, "Lyrics") : Path.GetFullPath(State.Settings.LyricsFolder);
     public HeadlessPlayerState State { get; private set; }
     public StoredMusicTrack? Current { get; private set; }
-    public bool ExitRequested { get; private set; }
+    // 计时独立于播放和命令锁，超时也能唤醒正在等待键盘、管道或网络的 CLI。
+    private readonly CancellationTokenSource _sleepExit = new();
+    private DateTimeOffset? _sleepDeadline;
+    private TimeSpan _sleepDuration;
+    public bool SleepTimerActive => _sleepDeadline.HasValue && !_sleepExit.IsCancellationRequested;
+    public CancellationToken SleepExpired => _sleepExit.Token;
+    public bool ExitRequested { get => field || _sleepExit.IsCancellationRequested; private set; }
     public event EventHandler<CommandResult>? ResultPublished;
     public event EventHandler<double>? PluginDownloadProgress;
     public HeadlessPluginHost Plugins { get; }
@@ -52,13 +58,13 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
             foreach (var interrupted in State.ListeningSessions.Where(s => s.EndedAt is null)) { interrupted.EndedAt = interrupted.LastObservedAt; interrupted.EndReason = "process-ended"; }
             AppLog.Initialize(DataDirectory);
             Plugins = new(Path.Combine(DataDirectory, "Plugins"));
-            _audio = audio ?? new NativeAudioPlayer(probeWhileIdle: false); _audio.Volume = (float)(State.Settings.Volume / 100); _audio.DeviceName = State.Settings.DeviceName;
+            _audio = audio ?? new NativeAudioPlayer(probeWhileIdle: false) { ContinuousOutput = true }; _audio.Volume = (float)(State.Settings.Volume / 100); _audio.DeviceName = State.Settings.DeviceName;
             Plugins.HandleRequest = HandleExtensionRequestAsync;
             Current = State.Tracks.Concat(State.RecentTemporaryTracks).Concat(State.QueueTracks).FirstOrDefault(t => t.Id == State.LastTrackId);
             _queue = State.LastPlaylistId is { } id && State.Playlists.FirstOrDefault(p => p.Id == id) is { } playlist ? PlaylistTracks(playlist).ToList() : Current is null ? [] : [Current];
             RestoreQueueSnapshot();
             _audio.PlaybackStopped += PlaybackEnded; _audio.PlaybackFailed += PlaybackFailed; _audio.OutputDeviceChanged += OutputChanged;
-            _timer = new Timer(_ => _ = TickAsync(), null, 500, 500);
+            _timer = new Timer(_ => _ = TickAsync(), null, 200, 200);
         }
         catch { _dataLease.Dispose(); throw; }
     }
@@ -120,7 +126,7 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
     private async Task StartAsync(StoredMusicTrack? track, double position, CancellationToken token, bool newSession = true)
     {
         if (track is null) throw new InvalidOperationException(NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.NoTrack"));
-        AccountListening(); _loaded = false;
+        AccountListening(); CancelGapless(); _loaded = false;
         var candidates = _queue.Where(Available).DistinctBy(t => t.Id).ToArray();
         if (candidates.Length == 0) candidates = [track];
         while (track is not null && !_failed.Contains(track.Id))
@@ -176,6 +182,7 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
         {
             AccountListening();
             if (_loaded && DateTimeOffset.UtcNow - _lastSaved >= TimeSpan.FromSeconds(15)) Save();
+            await PrepareGaplessAsync();
             await TickCatalogsAsync();
         }
         catch (OperationCanceledException) when (_catalogStop.IsCancellationRequested) { }
@@ -202,7 +209,7 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
         {
             if (_disposed || !_loaded || args.PlaybackGeneration != 0 && args.PlaybackGeneration != _audio.PlaybackGeneration) return;
             AccountListening(); if (Current is null) return;
-            _failed.Add(Current.Id); _loaded = false;
+            CancelGapless(); _failed.Add(Current.Id); _loaded = false;
             var next = _queue.FirstOrDefault(t => Available(t) && !_failed.Contains(t.Id));
             if (next is not null) await StartAsync(next, 0, CancellationToken.None); else { _audio.Stop(); Publish(CommandResults.Failed("player.play", NonetMusicPlayer.Core.Localization.LocalizationCatalog.Get("Commands.NoPlayableAudio"))); }
         }
@@ -216,7 +223,7 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
         try
         {
             if (_disposed || args.PlaybackGeneration != 0 && args.PlaybackGeneration != _audio.PlaybackGeneration) return;
-            AccountListening(); _audio.Pause(); State.Settings.DeviceName = args.DeviceName; State.LastPosition = args.Position;
+            AccountListening(); CancelGapless(); _audio.Pause(); State.Settings.DeviceName = args.DeviceName; State.LastPosition = args.Position;
             _listeningAnchor = Stopwatch.GetTimestamp(); Save(); Publish(CommandResults.Completed("player.device")); Publish(CommandResults.Completed("player.pause"));
         }
         catch (Exception error) { AppLog.Warning("CLI", "Output recovery failed", error); }
@@ -226,7 +233,7 @@ public sealed partial class HeadlessPlayerSession : IPlayerCommandBackend, IAsyn
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return; _disposed = true; _catalogStop.Cancel(); await _timer.DisposeAsync(); await _gate.WaitAsync();
-        try { AccountListening(); EndListeningRecord("application-exit"); StopNetwork(); Save(); _audio.PlaybackStopped -= PlaybackEnded; _audio.PlaybackFailed -= PlaybackFailed; _audio.OutputDeviceChanged -= OutputChanged; _audio.Dispose(); Plugins.Dispose(); }
-        finally { _catalogStop.Dispose(); _dataLease.Dispose(); _gate.Release(); }
+        try { AccountListening(); CancelGapless(); EndListeningRecord("application-exit"); StopNetwork(); Save(); _audio.PlaybackStopped -= PlaybackEnded; _audio.PlaybackFailed -= PlaybackFailed; _audio.OutputDeviceChanged -= OutputChanged; _audio.Dispose(); Plugins.Dispose(); }
+        finally { _sleepExit.Dispose(); _catalogStop.Dispose(); _dataLease.Dispose(); _gate.Release(); }
     }
 }

@@ -21,6 +21,8 @@ internal static class SettingsContinuityChecks
         using var vm = new MainViewModel(new MusicLibraryScanner(new AppStorage(Path.Combine(Path.GetFullPath(output), Guid.NewGuid().ToString("N")))), new FakeAudio());
         vm.Settings.CloseToTray = false; vm.Settings.ConfirmClose = false;
         var window = new MainWindow { Width = 1280, Height = 800, DataContext = vm }; window.Show(); vm.Navigate("settings"); Pump();
+        window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SettingsGroup_appearance")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Pump();
         var plain = new StyleSheet { Id = "fixture.settings-style", Name = "Settings fixture", Rules = [new() { Type = "Control", Classes = ["settings-continuity"], Motion = new() { EnterOffsetY = 14, EnterDurationMs = 90 } }] };
         CheckStyle(plain, "type-style");
         plain.Layout = new() { Regions = new() { ["ContentSurface"] = new() { Kind = "grid", Children = [new() { Kind = "ref", Target = "PageContentGrid" }] } } };

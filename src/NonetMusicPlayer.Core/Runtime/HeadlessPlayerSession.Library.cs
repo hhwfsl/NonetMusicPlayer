@@ -75,6 +75,7 @@ public sealed partial class HeadlessPlayerSession
     {
         if (State.LastPlaylistId is { } id && State.Playlists.FirstOrDefault(p => p.Id == id) is { } playlist)
         {
+            CancelGapless();
             var source = PlaylistTracks(playlist).ToArray(); State.SourceQueueIds = source.Select(t => t.Id).ToList();
             var byId = source.ToDictionary(t => t.Id, StringComparer.Ordinal);
             var queued = _queue.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
@@ -99,13 +100,17 @@ public sealed partial class HeadlessPlayerSession
     }
     private void AccountListening()
     {
+        AdvanceGapless();
         var now = Stopwatch.GetTimestamp(); var elapsed = Stopwatch.GetElapsedTime(_listeningAnchor, now).TotalSeconds; _listeningAnchor = now;
-        var position = _loaded ? _audio.Position.TotalSeconds : State.LastPosition;
+        CreditListening(_loaded ? _audio.Position.TotalSeconds : State.LastPosition, elapsed);
+    }
+    private void CreditListening(double position, double elapsed)
+    {
         var advanced = Math.Max(0, position - _listeningPosition); _listeningPosition = position;
         // 只为实际前进的音频记账；暂停、网络缓冲和跳转不凭墙上时间增加时长。
         if (!_loaded || !_audio.IsPlaying || Current is null || !double.IsFinite(elapsed) || advanced > elapsed + .75) return;
         var credit = Math.Min(elapsed, advanced); if (credit <= 0) return;
-        RecordListeningInterval(credit);
+        RecordListeningInterval(credit, position);
         if (!IsLanTrack(Current) && !State.Tracks.Any(t => t.Id == Current.Id)) return;
         var entry = ListeningEntry(); entry.Seconds += credit; _sessionSeconds += credit;
         RecordListeningHours(credit);

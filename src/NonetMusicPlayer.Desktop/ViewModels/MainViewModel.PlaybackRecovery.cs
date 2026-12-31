@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
     {
         if (track is null || _disposed) return;
         if (_lyricsPlaybackLease is { } restriction && (restriction.Track.Id != track.Id || !restriction.Starting && !preserveQueueScope)) { RejectLyricsPlaybackChange(); return; }
+        CancelGapless();
         var request = Interlocked.Increment(ref _playRequest);
         _lanPlaybackResume = null;
         var cancellation = new CancellationTokenSource(); var previous = _playCancellation;
@@ -80,18 +81,7 @@ public sealed partial class MainViewModel
                     finally { _updatingPosition = false; }
                     _audioLoaded = true; _resumePending = false; _recoveryStartPosition = PlaybackPosition;
                     _audio.Play(); IsPlaying = true; StartListeningSession();
-                    State.History.Remove(candidate.Id); State.History.Insert(0, candidate.Id);
-                    if (!TrackIndex().ContainsKey(candidate.Id))
-                    {
-                        State.RecentTemporaryTracks.RemoveAll(t => t.Id == candidate.Id);
-                        State.RecentTemporaryTracks.Add(candidate);
-                    }
-                    TrimHistory();
-                    StatusText = L10n.Format("Playback.Playing0CA729", candidate.FormatText, ModeDescription); Save();
-                    // 最近播放是历史引用的实时投影；成功播放后同步顺序，不导航或重建整页。
-                    if (Page == "history") ApplyFilterCore(incremental: true); else RefreshPlayingRows();
-                    RequestPlayingTrackLocation();
-                    if (candidate.ProviderId is not null) _ = CompletePlaybackMetadataAsync(candidate, request, token);
+                    RecordPlayingTrack(candidate, request, token);
                     return;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -124,6 +114,23 @@ public sealed partial class MainViewModel
         }
     }
 
+    // 无缝交接与普通载入只在音频已经开始输出后更新历史、歌词和资料。
+    private void RecordPlayingTrack(TrackItem candidate, long request, CancellationToken token)
+    {
+        State.History.Remove(candidate.Id); State.History.Insert(0, candidate.Id);
+        if (!TrackIndex().ContainsKey(candidate.Id))
+        {
+            State.RecentTemporaryTracks.RemoveAll(t => t.Id == candidate.Id);
+            State.RecentTemporaryTracks.Add(candidate);
+        }
+        TrimHistory();
+        StatusText = L10n.Format("Playback.Playing0CA729", candidate.FormatText, ModeDescription); Save();
+        // 最近播放是历史引用的实时投影；成功播放后同步顺序，不导航或重建整页。
+        if (Page == "history") ApplyFilterCore(incremental: true); else RefreshPlayingRows();
+        RequestPlayingTrackLocation();
+        if (candidate.ProviderId is not null) _ = CompletePlaybackMetadataAsync(candidate, request, token);
+    }
+
     /// <summary>资料补全随当前播放请求取消，迟到结果不能覆盖另一首歌的歌词或播放状态。</summary>
     private async Task CompletePlaybackMetadataAsync(TrackItem track, long request, CancellationToken token)
     {
@@ -133,7 +140,7 @@ public sealed partial class MainViewModel
             if (track.ProviderId?.StartsWith("lan:", StringComparison.Ordinal) == true) await PrepareLanTrackAsync(track, token: token);
             else await Plugins.EnrichSourceTrackAsync(track, Lyrics, token);
             if (!token.IsCancellationRequested && !_disposed && request == Interlocked.Read(ref _playRequest) && CurrentTrack?.Id == track.Id)
-            { ReloadLyrics(); OnPropertyChanged(nameof(CurrentArtwork)); OnPropertyChanged(nameof(HasCurrentArtwork)); Save(); }
+            { if (Settings.AccentFromCover) ScheduleBackgroundAccent(); ReloadLyrics(); OnPropertyChanged(nameof(CurrentArtwork)); OnPropertyChanged(nameof(HasCurrentArtwork)); Save(); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { AppLog.Warning("Playback.Metadata", "可选播放资料补全失败", error); }

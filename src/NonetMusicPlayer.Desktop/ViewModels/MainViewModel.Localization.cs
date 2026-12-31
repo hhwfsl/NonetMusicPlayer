@@ -11,7 +11,7 @@ public sealed partial class MainViewModel
         if (page == "library") return L10n.T("Home.Music");
         if (page == "songs") return L10n.T("Home.Songs");
         if (page == "playlists") return L10n.T("Playlists.Playlists");
-        if (page == "cloud-search") return L10n.Format("MusicSearch.Results", Plugins.MusicSearchSources.FirstOrDefault(p => p.Id == _musicSearchSource)?.MusicSearch?.Label ?? L10n.T("MusicSearch.Cloud"));
+        if (page == "cloud-search") return L10n.Format("MusicSearch.Results", _musicSearchSource == GlobalSearch ? L10n.T("Desktop.Global") : Plugins.MusicSearchSources.FirstOrDefault(p => p.Id == _musicSearchSource)?.MusicSearch?.Label ?? L10n.T("MusicSearch.Cloud"));
         if (page == "terminal") return L10n.T("Terminal.Title");
         if (page.StartsWith("plugin:", StringComparison.Ordinal)) return Plugins.Installed.FirstOrDefault(p => p.Id == page[7..])?.NavigationLabel ?? L10n.T("Plugins.PluginCenter");
         return page is "history" or "albums" or "artists" or "lyrics" or "settings" or "plugins" or "statistics"

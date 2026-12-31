@@ -1,6 +1,6 @@
 # Nonet User Guide
 
-> For desktop version 0.4.0-beta.53.
+> For desktop version 0.4.1-beta.
 
 ## Import and play music
 
@@ -10,7 +10,7 @@
 
 ## Find music and manage playlists
 
-- Open Music for shortcuts to the full song, album, and artist lists. Use a page search to find entries in its current list. To search a music platform, enable its source plugin and select the platform in the top-right search box.
+- Type in the top-right search box on Music and press Enter. Global searches local songs, playlists, artists and all enabled search providers. Open a matching playlist or artist above the songs. To limit the search, select Local or a platform beside the search box.
 - Drag songs to reorder a playlist. Drag playlists in the sidebar to reorder them. A song’s More menu lets you view its details, add it to another playlist, or remove it from the current one.
 - Use a playlist’s More menu to edit its name, description, or cover, and to import or export M3U. Use the toolbar’s batch actions to work with several songs at once.
 
@@ -19,6 +19,10 @@
 Select the queue button next to Desktop Lyrics on the player bar. Select a track to play it, or drag tracks to change the order. Select the queue button again, click outside the panel, or press Esc to close it.
 
 Use the playback mode button to switch between repeat list, repeat one, and shuffle. Shuffle creates a queue that plays in order. Choosing a song manually reshuffles the queue starting with that song.
+
+To quit Nonet automatically, choose More → Sleep timer on the player bar. Enter at least one minute or choose hours and select Start timer. Reopen the dialog to see the remaining time, restart or cancel. The timer also works in the tray.
+
+Gapless playback is on by default under Settings → Playback and lyrics. Tracks play continuously when the next one is ready and the sample rate and channel layout match. Silence in the recordings is preserved.
 
 ## Lyrics and Desktop Lyrics
 
@@ -33,7 +37,8 @@ Use the playback mode button to switch between repeat list, repeat one, and shuf
 
 ## Settings, listening statistics, and updates
 
-- Search Settings for the option you need. Use Appearance to change the theme, font, and background. Use Shortcuts to change key bindings. In Layout, restore the default window size to resize and center the window.
+- Choose a category in Settings or search for an option. Use the arrow beside Back to top to return. Change key bindings under General and shortcuts.
+- In Appearance and layout, turn on Dynamic accent to follow the cover. Selecting background color extraction disables this mode. Turn both options off to pick a color manually. Use Layout to restore the default window size and center the window.
 - Open listening statistics to see playback time. Select a day in the calendar to view the associated daily, monthly, and yearly totals.
 - Back up or restore your library in Settings. If you move to another device, transfer the original audio files as well. The desktop app and standalone CLI use separate data folders.
 - Open Settings → About to view the version and check for updates. Select New next to Nonet to download an update. If an older version cannot check, use the repository link in About to download from GitHub Releases.

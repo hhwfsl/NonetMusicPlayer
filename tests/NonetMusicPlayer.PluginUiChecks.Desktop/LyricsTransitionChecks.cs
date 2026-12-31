@@ -42,6 +42,7 @@ internal static class LyricsTransitionChecks
         window.WindowState = WindowState.Normal; Pump();
         Check(Equals(ToolTip.GetTip(maximize), L10n.T("Common.MaximizeWindow")), "Restoring updates the action immediately.");
         vm.Navigate("settings"); Pump();
+        window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SettingsGroup_appearance").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Pump();
         var labels = window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToArray();
         Check(!labels.Any(t => t == L10n.T("Extensions.ProjectFolder")), "No plugin project directory setting.");
         var backgroundLabel = labels.Single(t => t.StartsWith(L10n.T("Settings.BackgroundImage") + ": "));

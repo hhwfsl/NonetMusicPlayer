@@ -69,7 +69,19 @@ public sealed class AppSettings
     public string Theme { get; set; } = "System";
     public string Accent { get; set; } = "#A895FF";
     /// <summary>显式启用后，背景变化时异步提取主题色；缺少该字段的旧配置默认关闭。</summary>
-    public bool AccentFromBackground { get; set; }
+    public bool AccentFromBackground
+    {
+        get => _backgroundAccent;
+        set { _backgroundAccent = value; if (value) _coverAccent = false; }
+    }
+    // 保留旧配置字段，两个自动来源互斥；均关闭时使用手动颜色。
+    private bool _backgroundAccent, _coverAccent;
+    public bool AccentFromCover
+    {
+        get => _coverAccent;
+        set { _coverAccent = value; if (value) _backgroundAccent = false; }
+    }
+    public bool GaplessPlayback { get; set; } = true;
     public string? BackgroundImagePath { get; set; }
     public double BackgroundImageOpacity { get; set; } = .5;
     public double TitleBarOpacity { get; set; } = .15;

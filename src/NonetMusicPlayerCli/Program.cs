@@ -16,6 +16,7 @@ internal static class Program
     {
         Console.OutputEncoding = new UTF8Encoding(false); Console.InputEncoding = Encoding.UTF8;
         if (args.Length == 2 && args[0] == "--apply-update") return UpdateInstaller.RunHelper(args[1], ReleaseProduct.Cli);
+        CancellationToken sleepExpired = default;
         var directory = Path.Combine(AppContext.BaseDirectory, "Data"); var commands = new List<string>(); var json = false; var noTui = false; var stay = false; var repl = false; var forceTui = false;
         try
         {
@@ -38,9 +39,10 @@ internal static class Program
                         commands.Add("nonet " + string.Join(" ", args.Skip(i).Select(QuoteArgument))); i = args.Length; break;
                 }
             }
-            using var cancellation = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
             await using var session = new HeadlessPlayerSession(directory) { SoftwareVersion = ReleaseUpdateService.VersionOf(typeof(Program).Assembly) };
+            sleepExpired = session.SleepExpired;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(sleepExpired);
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
             var router = new PlayerCommandRouter(session) { UnknownCommandsAsOutput = true }; session.ResultPublished += (_, result) => router.Publish(result);
             var exitCode = 0;
             var interactive = !json && !noTui && !Console.IsInputRedirected && (forceTui || !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("TERM") != "dumb" && ConsoleCapabilities.EnableAnsi());
@@ -64,7 +66,7 @@ internal static class Program
                 {
                 foreach (var command in commands)
                 {
-                    var result = await router.ExecuteAsync(command, Console.IsInputRedirected ? null : Confirm, cancellation.Token);
+                    var result = await router.ExecuteAsync(command, Console.IsInputRedirected ? null : definition => Confirm(definition, cancellation.Token), cancellation.Token);
                     if (!result.Success) exitCode = 1; if (session.ExitRequested) break;
                 }
                 if (interactive && stay && !session.ExitRequested)
@@ -77,8 +79,15 @@ internal static class Program
                 while (!session.ExitRequested && !cancellation.IsCancellationRequested)
                 {
                     if (!Console.IsInputRedirected) Console.Write(PlayerTerminalSession.CommandPrompt);
-                    var command = await Console.In.ReadLineAsync(cancellation.Token); if (command is null) break; if (string.IsNullOrWhiteSpace(command)) continue;
-                    var result = await router.ExecuteAsync(command, Console.IsInputRedirected ? null : Confirm, cancellation.Token); if (!result.Success) exitCode = 1;
+                    var command = await ReadInputAsync(cancellation.Token);
+                    if (command is null)
+                    {
+                        // --stay 的批处理即使已读到管道末尾，也应播放到已设置的截止时间。
+                        if (stay && session.SleepTimerActive) await Task.Delay(Timeout.Infinite, cancellation.Token);
+                        break;
+                    }
+                    if (string.IsNullOrWhiteSpace(command)) continue;
+                    var result = await router.ExecuteAsync(command, Console.IsInputRedirected ? null : definition => Confirm(definition, cancellation.Token), cancellation.Token); if (!result.Success) exitCode = 1;
                 }
                 }
                 finally { AppLog.Flush(); AppLog.EntryWritten -= PrintLog; router.ResultPublished -= PrintResult; }
@@ -86,12 +95,17 @@ internal static class Program
             else if (repl) await new ConsolePlayerView(session, router).RunAsync(cancellation.Token); else await new ConsoleTuiView(session, router).RunAsync(cancellation.Token);
             AppLog.Flush(); return exitCode;
         }
+        catch (OperationCanceledException) when (sleepExpired.IsCancellationRequested) { return 0; }
         catch (OperationCanceledException) { return 130; }
         catch (Exception error) { Console.Error.WriteLine(AppLog.Redact(error.Message)); return 1; }
     }
-    private static Task<bool> Confirm(CommandDefinition definition)
+    // 部分控制台的 ReadLineAsync 实际执行同步读取，独立等待使空闲时也能正常定时退出。
+    private static Task<string?> ReadInputAsync(CancellationToken token) =>
+        Task.Run(Console.ReadLine, token).WaitAsync(token);
+
+    private static async Task<bool> Confirm(CommandDefinition definition, CancellationToken token)
     {
-        Console.Write(LocalizationCatalog.Format("Terminal.ConfirmPrompt", CommandSyntax.PublicName(definition.Name))); return Task.FromResult(Console.ReadLine()?.Trim().Equals("y", StringComparison.OrdinalIgnoreCase) == true);
+        Console.Write(LocalizationCatalog.Format("Terminal.ConfirmPrompt", CommandSyntax.PublicName(definition.Name))); return (await ReadInputAsync(token))?.Trim().Equals("y", StringComparison.OrdinalIgnoreCase) == true;
     }
     private static void PrintHelp()
     {

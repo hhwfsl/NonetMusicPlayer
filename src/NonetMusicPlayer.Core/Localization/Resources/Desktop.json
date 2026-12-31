@@ -1,0 +1,147 @@
+{
+  "Commands.SleepRange": {
+    "zh-CN": "请输入 1–10080 的整数分钟或 1–168 的整数小时，例如 sleep start 30 或 sleep start 2 hours。",
+    "en-US": "Use 1–10080 whole minutes or 1–168 whole hours, e.g. sleep start 30 or sleep start 2 hours.",
+    "ja-JP": "1～10080 分または 1～168 時間の整数を指定してください。例は sleep start 30、sleep start 2 hours です。"
+  },
+  "Desktop.Up": {
+    "zh-CN": "返回上一级",
+    "en-US": "Go up one level",
+    "ja-JP": "上の階層に戻る"
+  },
+  "Desktop.Appearance": {
+    "zh-CN": "外观与布局",
+    "en-US": "Appearance and layout",
+    "ja-JP": "外観とレイアウト"
+  },
+  "Desktop.AppearanceHint": {
+    "zh-CN": "语言、主题色、背景、字体与窗口布局",
+    "en-US": "Language, accent, background, fonts and layout",
+    "ja-JP": "言語、テーマ色、背景、フォント、配置"
+  },
+  "Desktop.Playback": {
+    "zh-CN": "播放与歌词",
+    "en-US": "Playback and lyrics",
+    "ja-JP": "再生と歌詞"
+  },
+  "Desktop.PlaybackHint": {
+    "zh-CN": "无缝播放、音频输出与歌词显示",
+    "en-US": "Gapless playback, output and lyrics",
+    "ja-JP": "ギャップレス再生、出力、歌詞表示"
+  },
+  "Desktop.General": {
+    "zh-CN": "常规与快捷键",
+    "en-US": "General and shortcuts",
+    "ja-JP": "一般とショートカット"
+  },
+  "Desktop.GeneralHint": {
+    "zh-CN": "开机启动、关闭行为与键盘快捷键",
+    "en-US": "Startup, closing behavior and keyboard shortcuts",
+    "ja-JP": "自動起動、終了時の動作、キー設定"
+  },
+  "Desktop.Window": {
+    "zh-CN": "启动与关闭",
+    "en-US": "Startup and closing",
+    "ja-JP": "起動と終了"
+  },
+  "Desktop.TerminalHint": {
+    "zh-CN": "日志级别、字体、行数与透明度",
+    "en-US": "Log level, font, scrollback and opacity",
+    "ja-JP": "ログレベル、フォント、行数、透明度"
+  },
+  "Desktop.Extensions": {
+    "zh-CN": "插件设置",
+    "en-US": "Plugin settings",
+    "ja-JP": "プラグイン設定"
+  },
+  "Desktop.ExtensionsHint": {
+    "zh-CN": "管理已启用插件提供的设置",
+    "en-US": "Preferences for enabled plugins",
+    "ja-JP": "有効なプラグインの設定"
+  },
+  "Desktop.DataHint": {
+    "zh-CN": "数据目录、备份、恢复与重置",
+    "en-US": "Data folder, backups, restore and reset",
+    "ja-JP": "データフォルダー、バックアップ、復元、リセット"
+  },
+  "Desktop.AboutHint": {
+    "zh-CN": "版本、检查更新与项目主页",
+    "en-US": "Version, updates and project homepage",
+    "ja-JP": "バージョン、更新、プロジェクトページ"
+  },
+  "Desktop.Sleep": {
+    "zh-CN": "定时关闭",
+    "en-US": "Sleep timer",
+    "ja-JP": "終了タイマー"
+  },
+  "Desktop.SleepHint": {
+    "zh-CN": "倒计时结束后自动退出 Nonet，最短 1 分钟。",
+    "en-US": "Quit Nonet automatically after at least one minute.",
+    "ja-JP": "設定した時間が経過すると Nonet を終了します。最短 1 分です。"
+  },
+  "Desktop.Remaining": {
+    "zh-CN": "剩余 {0}",
+    "en-US": "{0} remaining",
+    "ja-JP": "残り {0}"
+  },
+  "Desktop.Hours": {
+    "zh-CN": "小时",
+    "en-US": "Hours",
+    "ja-JP": "時間"
+  },
+  "Desktop.Minutes": {
+    "zh-CN": "分钟",
+    "en-US": "Minutes",
+    "ja-JP": "分"
+  },
+  "Desktop.SleepInvalid": {
+    "zh-CN": "请输入至少为 1 的整数。",
+    "en-US": "Enter a whole number of at least 1.",
+    "ja-JP": "1 以上の整数を入力してください。"
+  },
+  "Desktop.Gapless": {
+    "zh-CN": "无缝播放",
+    "en-US": "Gapless playback",
+    "ja-JP": "ギャップレス再生"
+  },
+  "Desktop.GaplessHint": {
+    "zh-CN": "预先准备下一首歌，音频格式兼容时连续播放。",
+    "en-US": "Prepare the next track in advance for continuous playback when formats match.",
+    "ja-JP": "次の曲を先読みし、音声形式が一致する場合は途切れずに再生します。"
+  },
+  "Desktop.CoverColor": {
+    "zh-CN": "动态主题色",
+    "en-US": "Dynamic accent",
+    "ja-JP": "ダイナミックテーマ色"
+  },
+  "Desktop.CoverHint": {
+    "zh-CN": "随歌曲封面平滑变色。没有封面时使用已保存的主题色。",
+    "en-US": "Follow the current artwork smoothly. Use the saved accent when artwork is missing.",
+    "ja-JP": "曲のカバーに合わせて色が滑らかに変化します。カバーがない場合は保存済みの色を使います。"
+  },
+  "Desktop.Global": {
+    "zh-CN": "全局",
+    "en-US": "Global",
+    "ja-JP": "すべて"
+  },
+  "Desktop.Partial": {
+    "zh-CN": "{0} 搜索失败，其他结果仍可使用。",
+    "en-US": "Search failed for {0}. Other results are still available.",
+    "ja-JP": "{0} の検索に失敗しました。他の結果は利用できます。"
+  },
+  "Desktop.Start": {
+    "zh-CN": "开始计时",
+    "en-US": "Start timer",
+    "ja-JP": "開始"
+  },
+  "Desktop.Stop": {
+    "zh-CN": "取消定时关闭",
+    "en-US": "Stop timer",
+    "ja-JP": "タイマーを解除"
+  },
+  "Desktop.Restart": {
+    "zh-CN": "重新计时",
+    "en-US": "Restart timer",
+    "ja-JP": "再設定"
+  }
+}
